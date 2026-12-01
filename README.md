@@ -6,6 +6,18 @@ Select a sentence and click **译** to translate it.
 
 [中文说明](#中文说明)
 
+<p align="center">
+  <img src="docs/demo.gif" alt="Select a sentence, click the 译 button, and the translation pops up" width="820">
+</p>
+
+<p align="center">
+  <img src="docs/entry.png" alt="Offline dictionary entry for 'ephemeral'" width="400">
+  &nbsp;
+  <img src="docs/explain.png" alt="AI explanation for a term the dictionary does not know (LoRA)" width="400">
+</p>
+<p align="center"><sub>Left: an offline entry. Right: a term the dictionary doesn't know, explained by AI.
+Images are rendered by <code>tools/make_demo.py</code>; the AI text is real model output.</sub></p>
+
 ## Features
 
 - **Double-click lookup, everywhere** — browsers, PDF readers, Word, email, the Claude desktop app, terminals.
@@ -129,6 +141,7 @@ python tests/live_api_check.py               # real API call - costs a fraction 
 - `livedict/tts.py` — recordings and system voice
 - `livedict/bridge.py`, `browser-extension/` — right-click translation from the browser (localhost only)
 - `tools/download_data.py`, `tools/build_dict.py`, `tools/package.py` — data download, dictionary build, packaging
+- `tools/make_demo.py` — renders the README images offscreen (`docs/`)
 
 ## Data sources and licenses
 
