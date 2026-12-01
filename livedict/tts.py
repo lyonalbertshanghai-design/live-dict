@@ -13,6 +13,8 @@ import re
 from PySide6.QtCore import QLocale, QObject, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
 
+from .i18n import tr
+
 COMMONS = "https://upload.wikimedia.org/wikipedia/commons/"
 USER_AGENT = "LiveDict/1.0 (offline English dictionary; plays Wiktionary pronunciation recordings)"
 MAX_AUDIO = 2_000_000
@@ -94,7 +96,7 @@ class Speaker(QObject):
 
     def _fallback(self, word: str, accent: str) -> bool:
         if accent == "uk" and not self.has_uk_voice and self._tts:
-            self.notice.emit("这个词没有英式录音，本机也没有英式语音，已用美式语音朗读。")
+            self.notice.emit(tr("这个词没有英式录音，本机也没有英式语音，已用美式语音朗读。"))
         return self.say(word, accent)
 
     def _download(self, path: str, local: str, word: str, accent: str):
@@ -122,7 +124,7 @@ class Speaker(QObject):
                         return
                 except OSError:
                     pass
-            self.notice.emit("真人录音下载失败，已改用系统语音。")
+            self.notice.emit(tr("真人录音下载失败，已改用系统语音。"))
             self._fallback(word, accent)
         reply.finished.connect(done)
 

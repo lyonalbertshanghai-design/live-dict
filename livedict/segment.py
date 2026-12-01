@@ -19,6 +19,7 @@ class Segmenter:
     def __init__(self, db_path: str):
         self._path = db_path
         self._cost: dict[str, float] | None = None
+        self._rank: dict[str, int] = {}
         self._lock = threading.Lock()
 
     def _load(self):
@@ -42,7 +43,13 @@ class Segmenter:
             for w in list(cost):
                 if len(w) == 1 and w not in ("a", "i"):
                     cost[w] += 8                     # 单个字母很少单独成词
+            self._rank = rank
             self._cost = cost
+
+    def rank(self, word: str) -> int:
+        """英文词频名次（越小越常用）；不认识的词返回一个很大的数。"""
+        self._load()
+        return self._rank.get(word.lower(), 10_000_000)
 
     def known(self, word: str) -> bool:
         self._load()

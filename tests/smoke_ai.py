@@ -32,6 +32,7 @@ ld = LiveDict(app, DEFAULT_DB)
 ld._set_theme(theme)
 ld.ai_on = True
 ld.ctx_expanded = True
+ld.listening = True          # 用剪贴板触发句子（复制查词默认关闭）
 ld.dict.wait_ready()
 
 steps = [
@@ -51,7 +52,7 @@ def report(name, text):
         body = s.body.text()
         info.append(f"{type(s).__name__}(body={len(body)}字, status={s.status.text()[:30]!r}"
                     + (f", match={s.match.text()!r}" if isinstance(s, ContextSection) else "") + ")")
-    hl = [lb for lb in v.findChildren(QLabel) if "background" in lb.styleSheet() and lb.toolTip() == "语境中的意思"]
+    hl = [lb for lb in v.findChildren(QLabel) if "background" in lb.styleSheet() and lb.toolTip() in ("语境中的意思", "Meaning in this context")]
     print(f"{text[:36]:36s} {' '.join(info)} highlighted={len(hl)}")
     ld.popup.card.grab().save(os.path.join(out, name + ".png"))
 

@@ -9,7 +9,7 @@ import sys
 import threading
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QSettings, QTimer
+from PySide6.QtCore import QMimeData, QProcess, QSettings, QTimer
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
@@ -21,6 +21,9 @@ from .cache import AICache, default_dir
 from .dictdb import Dictionary
 from .history import HistoryStore, HistoryWindow
 from .hotkey import GlobalHotkey
+from .i18n import (LANGS, is_chinese, native_name, set_ui, system_target, system_ui, tr,
+                   ui as ui_lang)
+from .langid import cjk_len, classify, is_short_term, script_of
 from .llm import AIClient, has_key
 from .popup import Popup
 from .segment import Segmenter
@@ -38,7 +41,7 @@ STOPWORDS = set("""a an the and or but if then else of to in on at by for with f
 being it its this that these those i you he she we they them his her our your their not no do does did done
 have has had can could will would shall should may might must about into over under than so such very just
 also only more most other some any all each every what which who whom whose when where why how there here""".split())
-SECRET_NOTE = "疑似密钥或密码，未发送给 AI（离线词典照常查询）。"
+SECRET_NOTE = "疑似密钥或密码，未发送给 AI（离线词典照常查询）。"      # 显示时经过 tr()
 
 if getattr(sys, "frozen", False):          # 打包后：词库放在 LiveDict.exe 旁边的 data 目录
     ROOT = os.path.dirname(sys.executable)
@@ -70,6 +73,8 @@ class LiveDict:
         self.listening = self.settings.value("clip_lookup", False, type=bool)
         self.ai_on = self.settings.value("ai_on", has_key(), type=bool)
         self.ctx_expanded = self.settings.value("context_expanded", False, type=bool)
+        # 翻译目标语言（AI 翻译、解释用的语言）；默认跟随系统语言
+        self.target = self.settings.value("target_lang", "") or system_target()
         self.dict = Dictionary(db_path)
         # 丢了空格的文字（PDF 转网页的论文等）重新分词；词频表在后台预载
         self.seg = Segmenter(str(db_path))
@@ -85,6 +90,7 @@ class LiveDict:
         self.popup.set_auto_hide(self.settings.value("auto_hide", False, type=bool))
         self.popup.view.tts_ok = self.speaker.available
         self.popup.view.uk_voice = self.speaker.has_uk_voice
+        self.popup.view.show_zh = is_chinese(self.target)
         self.speaker.notice.connect(self._footer_note)
         self.popup.complete_fn = self.dict.complete
         self.popup.searchRequested.connect(self._on_search)
@@ -132,9 +138,9 @@ class LiveDict:
         self.hotkey_tr.activated.connect(self.selection.request_translate)
         app.aboutToQuit.connect(self.hotkey_tr.unregister)
         if not self.hotkey_tr.ok:
-            self.tray.showMessage("实时词典", "快捷键 Ctrl+Alt+T 已被其他程序占用，选中翻译可改用浏览器右键菜单。")
+            self.tray.showMessage(tr("实时词典"), tr("快捷键 Ctrl+Alt+T 已被其他程序占用，选中翻译可改用浏览器右键菜单。"))
         if not self.hotkey.ok:
-            self.tray.showMessage("实时词典", "快捷键 Ctrl+Alt+D 已被其他程序占用，可用托盘菜单打开查词窗口。")
+            self.tray.showMessage(tr("实时词典"), tr("快捷键 Ctrl+Alt+D 已被其他程序占用，可用托盘菜单打开查词窗口。"))
 
         # 浏览器扩展：右键菜单“用实时词典翻译”
         self.bridge = Bridge(ensure_token(self.settings, Path(ROOT) / EXT_DIR_NAME), app)
@@ -144,37 +150,55 @@ class LiveDict:
     def _build_tray(self):
         self.tray = QSystemTrayIcon(_make_icon(), self.app)
         menu = QMenu()
-        self.act_listen = QAction("复制时查词", menu, checkable=True, checked=self.listening)
+        self.act_listen = QAction(tr("复制时查词"), menu, checkable=True, checked=self.listening)
         self.act_listen.toggled.connect(self._set_listening)
         menu.addAction(self.act_listen)
-        self.act_dbl = QAction("双击取词", menu, checkable=True, checked=self.dblclick)
+        self.act_dbl = QAction(tr("双击取词"), menu, checkable=True, checked=self.dblclick)
         self.act_dbl.toggled.connect(self._set_dblclick)
         menu.addAction(self.act_dbl)
-        self.act_selbtn = QAction("划选句子后显示“译”按钮", menu, checkable=True, checked=self.sel_btn_on)
+        self.act_selbtn = QAction(tr("划选句子后显示“译”按钮"), menu, checkable=True, checked=self.sel_btn_on)
         self.act_selbtn.toggled.connect(self._set_sel_button)
         menu.addAction(self.act_selbtn)
-        self.act_ai = QAction("启用 AI（联网）", menu, checkable=True, checked=self.ai_on)
+        self.act_ai = QAction(tr("启用 AI（联网）"), menu, checkable=True, checked=self.ai_on)
         self.act_ai.toggled.connect(self._set_ai)
         menu.addAction(self.act_ai)
-        self.act_autohide = QAction("无操作 8 秒后自动收起", menu, checkable=True,
+        self.act_autohide = QAction(tr("无操作 8 秒后自动收起"), menu, checkable=True,
                                     checked=self.popup.auto_hide)
         self.act_autohide.toggled.connect(self._set_auto_hide)
         menu.addAction(self.act_autohide)
-        menu.addAction("查词…（Ctrl+Alt+D）", lambda: self.popup.toggle())
-        menu.addAction("翻译选中文字：Ctrl+Alt+T").setEnabled(False)
-        menu.addAction("查看历史", self._show_history)
-        theme_menu = menu.addMenu("主题")
+        menu.addAction(tr("查词…（Ctrl+Alt+D）"), lambda: self.popup.toggle())
+        menu.addAction(tr("翻译选中文字：Ctrl+Alt+T")).setEnabled(False)
+        menu.addAction(tr("查看历史"), self._show_history)
+        # 翻译目标语言
+        lang_menu = menu.addMenu(tr("翻译成"))
+        lang_grp = QActionGroup(lang_menu)
+        for code, native, eng in LANGS:
+            a = QAction(native if native == eng else f"{native}  ({eng})", lang_menu, checkable=True,
+                        checked=code == self.target)
+            a.triggered.connect(lambda _=False, c=code: self._set_target(c))
+            lang_grp.addAction(a)
+            lang_menu.addAction(a)
+        # 界面语言（两种语言都写上，换成看不懂的语言后也找得到）
+        ui_menu = menu.addMenu("界面语言 / Interface language")
+        ui_grp = QActionGroup(ui_menu)
+        pref = self.settings.value("ui_lang", "auto")
+        for key, label in (("auto", tr("跟随系统")), ("zh", "中文"), ("en", "English")):
+            a = QAction(label, ui_menu, checkable=True, checked=pref == key)
+            a.triggered.connect(lambda _=False, k=key: self._set_ui_lang(k))
+            ui_grp.addAction(a)
+            ui_menu.addAction(a)
+        theme_menu = menu.addMenu(tr("主题"))
         grp = QActionGroup(theme_menu)
-        for key, label in (("dark", "深色"), ("light", "浅色")):
+        for key, label in (("dark", tr("深色")), ("light", tr("浅色"))):
             a = QAction(label, theme_menu, checkable=True, checked=self.theme["name"] == key)
             a.triggered.connect(lambda _=False, k=key: self._set_theme(k))
             grp.addAction(a)
             theme_menu.addAction(a)
-        self.act_autostart = QAction("开机自启", menu, checkable=True, checked=autostart.is_enabled())
+        self.act_autostart = QAction(tr("开机自启"), menu, checkable=True, checked=autostart.is_enabled())
         self.act_autostart.toggled.connect(self._set_autostart)
         menu.addAction(self.act_autostart)
         menu.addSeparator()
-        menu.addAction("退出", self.app.quit)
+        menu.addAction(tr("退出"), self.app.quit)
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(
             lambda r: self.popup.toggle() if r == QSystemTrayIcon.Trigger else None)
@@ -183,8 +207,8 @@ class LiveDict:
         self._tray_menu = menu
 
     def _update_tray_tip(self):
-        parts = ["实时词典", "复制查词开" if self.listening else "双击取词",
-                 "AI 开" if self.ai_on else "完全离线"]
+        parts = [tr("实时词典"), tr("复制查词开") if self.listening else tr("双击取词"),
+                 tr("AI 开") if self.ai_on else tr("完全离线"), "→ " + native_name(self.target)]
         self.tray.setToolTip(" · ".join(parts))
 
     def _set_listening(self, on: bool):
@@ -196,6 +220,39 @@ class LiveDict:
         self.dblclick = on
         self.selection.enabled = on
         self.settings.setValue("dblclick", on)
+
+    def _set_target(self, code: str):
+        """换翻译目标语言：之后的 AI 翻译/解释都用这种语言；非中文时词条隐藏中文。"""
+        self.target = code
+        self.settings.setValue("target_lang", code)
+        self.popup.view.show_zh = is_chinese(code)
+        self.ai.cancel_all()
+        self._update_tray_tip()
+        if self.popup._history and self.popup.isVisible():
+            self._rerender(self.popup._history[-1])
+
+    def _set_ui_lang(self, pref: str):
+        """换界面语言：保存后重启程序（所有窗口和菜单都按新语言重建）。"""
+        self.settings.setValue("ui_lang", pref)
+        self.settings.sync()
+        if (system_ui() if pref == "auto" else pref) == ui_lang():
+            return
+        set_ui(system_ui() if pref == "auto" else pref)
+        self.tray.showMessage(tr("实时词典"), tr("界面语言已切换，正在重启…"))
+        if getattr(sys, "frozen", False):
+            args = sys.argv[1:]
+        else:
+            args = [os.path.abspath(sys.argv[0])] + sys.argv[1:]
+        args = [a for a in args if a != "--restarted"] + ["--restarted"]
+        QProcess.startDetached(sys.executable, args)    # 新进程会等这个进程退出、释放单实例锁
+        QTimer.singleShot(300, self.app.quit)
+
+    def _lang_of(self, text: str) -> str:
+        """en / target / foreign / none。拉丁字母的短词（kubernetes、LoRA）照旧走英文词典，查不到再 AI 解释。"""
+        kind = classify(text, self.target, self.seg)
+        if kind == "foreign" and script_of(text) == "latin" and is_short_term(text):
+            return "en"
+        return kind
 
     def _set_sel_button(self, on: bool):
         self.sel_btn_on = on
@@ -209,10 +266,18 @@ class LiveDict:
         import time
         if text:
             text = self.seg.fix(text)
-            if tf.should_ignore(text) or len(tf.sentence_tokens(text)) < 3:
-                return
-            if tf.code_ratio(text) > 0.3:
-                return                                  # 多半是代码或命令
+            kind = self._lang_of(text)
+            if kind == "en":
+                if len(tf.sentence_tokens(text)) < 3 or tf.code_ratio(text) > 0.3:
+                    return                              # 太短（双击查词就够）或多半是代码、命令
+            elif kind == "foreign":
+                # 其他语言：只有 AI 能翻译；至少两个词或两个汉字/假名/谚文
+                if not self._ai_ready() or tf.code_ratio(text) > 0.3:
+                    return
+                if cjk_len(text) < 2 and len(text.split()) < 2:
+                    return
+            else:
+                return                                  # 已经是目标语言，或者没有文字
             if text == self._offer_text and time.monotonic() - self._offer_at < 8:
                 return                                  # 同一段选区（例如拖动滚动条时）不重复弹
         self._offer_text, self._offer_at = text, time.monotonic()
@@ -233,7 +298,7 @@ class LiveDict:
         try:
             autostart.set_enabled(on)
         except OSError as e:
-            self.tray.showMessage("实时词典", f"无法修改开机自启设置：{e.strerror or e}")
+            self.tray.showMessage(tr("实时词典"), tr("无法修改开机自启设置：{err}", err=e.strerror or e))
             self.act_autostart.blockSignals(True)
             self.act_autostart.setChecked(autostart.is_enabled())
             self.act_autostart.blockSignals(False)
@@ -280,7 +345,7 @@ class LiveDict:
         else:
             ok = self.speaker.say(text, accent)
         if not ok:
-            self._footer_note("未安装英文语音：设置 → 时间和语言 → 语音 → 添加语音 → English (United States)")
+            self._footer_note(tr("未安装英文语音：设置 → 时间和语言 → 语音 → 添加语音 → English (United States)"))
 
     def _footer_note(self, msg: str):
         self.popup.footer.setText(msg)
@@ -289,9 +354,9 @@ class LiveDict:
     # ---------- AI ----------
     def _ai_hint(self) -> str:
         if not self.ai_on:
-            return "AI 已关闭（托盘菜单 → 启用 AI 可解释未收录的术语）。"
+            return tr("AI 已关闭（托盘菜单 → 启用 AI 可解释未收录的术语）。")
         if not has_key():
-            return "未设置环境变量 ANTHROPIC_API_KEY，AI 不可用。"
+            return tr("未设置环境变量 ANTHROPIC_API_KEY，AI 不可用。")
         return ""
 
     def _ai_ready(self) -> bool:
@@ -299,17 +364,17 @@ class LiveDict:
 
     def _start_explain(self, sec: ExplainSection, term: str, sentence: str):
         if tf.is_sensitive(term) or (sentence and tf.is_sensitive(sentence)):
-            sec.set_status(SECRET_NOTE)
+            sec.set_status(tr(SECRET_NOTE))
             return
-        self._jobs[self.ai.explain(term, sentence)] = sec
+        self._jobs[self.ai.explain(term, sentence, self.target)] = sec
 
     def _start_context(self, sec: ContextSection, word: str, entry: dict | None):
         if tf.is_sensitive(sec.sentence):
-            sec.set_status(SECRET_NOTE)
+            sec.set_status(tr(SECRET_NOTE))
             return
         sec.reset()
         senses = self.popup.view.sense_list(entry) if entry else []
-        self._jobs[self.ai.context(sec.sentence, word if entry else "", senses)] = sec
+        self._jobs[self.ai.context(sec.sentence, word if entry else "", senses, self.target)] = sec
 
     def _ai_chunk(self, job: int, piece: str):
         sec = self._jobs.get(job)
@@ -344,20 +409,22 @@ class LiveDict:
     def translate_text(self, raw: str, push: bool = True):
         """右键菜单发来的选中文字：单词/短语直接查词，句子或段落显示整句翻译。"""
         text = self.seg.fix(tf.normalize(raw))
-        if tf.should_ignore(text):
+        kind = self._lang_of(text) if text.strip() else "none"
+        if kind == "none":
             return
-        if len(text.split()) <= 4 and not re.search(r"[.!?。！？]$", text):
+        if is_short_term(text):
+            # 一个词或短语：英文查词典（查不到时 AI 解释）；其他语言直接 AI 解释
             self._sentence, self._sentence_words = "", []
             self.show_query(text, push=push)
             return
         if len(text) > TRANSLATE_MAX:
             cut = max(text.rfind(". ", 0, TRANSLATE_MAX), text.rfind("? ", 0, TRANSLATE_MAX))
             text = text[:cut + 1] if cut > TRANSLATE_MAX // 2 else text[:TRANSLATE_MAX] + "…"
-        title = "译：" + (text[:30] + "…" if len(text) > 30 else text)
+        title = tr("译：{text}", text=text[:30] + "…" if len(text) > 30 else text)
         self._tr_map[title] = text
         if len(self._tr_map) > 60:
             self._tr_map.pop(next(iter(self._tr_map)))
-        self._sentence, self._sentence_words = text, self._rare_words(text)
+        self._sentence, self._sentence_words = text, self._rare_words(text) if kind == "en" else []
         self.show_query("", push=push, sentence=text, translate_title=title)
 
     def _on_search(self, q: str):
@@ -385,14 +452,14 @@ class LiveDict:
         if sentence:
             if ai_ready:
                 ctx = ContextSection(self.theme, sentence, bool(translate_title) or self.ctx_expanded or not q,
-                                     label="AI 翻译" if translate_title else "")
+                                     label=tr("AI 翻译") if translate_title else "")
                 ctx.toggled.connect(lambda on, c=ctx, r=res, w=q: self._ctx_toggled(c, on, w, r))
                 ctx.senseMatched.connect(self._sense_matched)
                 ctx.resized.connect(self._fit_timer.start)
             current = res.entry["w"] if res and res.entry else q
             if translate_title:
                 between = ctx if ctx is not None else view.note(
-                    "整句翻译需要 AI。" + (self._ai_hint() or ""))
+                    tr("整句翻译需要 AI。") + (self._ai_hint() or ""))
                 view.add_sentence_words(sentence, self._sentence_words, current, full=True, between=between)
             else:
                 view.add_sentence_words(sentence, self._sentence_words, current)
@@ -418,15 +485,15 @@ class LiveDict:
         if push and q:
             if res and res.entry:
                 e = res.entry
-                brief = next((f"{p} {t}" for p, _, t in e.get("zh", []) if t), "")
-                if not brief:
-                    brief = next((s["en"] for _, g in e.get("groups", []) for s in g), "")
+                en_brief = next((s["en"] for _, g in e.get("groups", []) for s in g), "")
+                zh_brief = next((f"{p} {t}" for p, _, t in e.get("zh", []) if t), "")
+                brief = (zh_brief or en_brief) if is_chinese(self.target) else (en_brief or zh_brief)
                 self._record(e["w"], brief[:60], sentence)
             else:
                 self._current_not_found = title
-                self._record(title, "词库未收录", sentence)
-        self.popup.end(t0, f"ECDICT · Wiktionary · OEWN · Tatoeba   查词 {res.ms if res else 0:.1f} ms · 渲染 {{render}} ms"
-                       + ("" if ai_ready else " · 离线"))
+                self._record(title, tr("词库未收录"), sentence)
+        self.popup.end(t0, tr("ECDICT · Wiktionary · OEWN · Tatoeba   查词 {ms} ms · 渲染 {{render}} ms",
+                              ms=f"{res.ms if res else 0:.1f}") + ("" if ai_ready else tr(" · 离线")))
         # 界面先出来，再发 AI 请求
         if explain is not None:
             self._start_explain(explain, title, sentence)
@@ -448,7 +515,7 @@ class LiveDict:
         if text.strip():
             self.translate_text(text)
         else:
-            self.tray.showMessage("实时词典", "没有取到选中的文字。先选中一段英文，再按 Ctrl+Alt+T。")
+            self.tray.showMessage(tr("实时词典"), tr("没有取到选中的文字。先选中一段文字，再按 Ctrl+Alt+T。"))
 
     def _copy_fallback(self, kind: str = "dbl"):
         """不支持 UI Automation 的程序：模拟一次复制取词，读完立即恢复原剪贴板。
@@ -507,6 +574,13 @@ class LiveDict:
 
     def _handle_text(self, text: str):
         text = self.seg.fix(text)
+        kind = self._lang_of(text)
+        if kind in ("none", "target"):
+            return                      # 没有文字，或已经是你的语言
+        if kind == "foreign":
+            if self._ai_ready():
+                self.translate_text(text)   # 其他语言：短的 AI 解释，长的 AI 翻译
+            return
         if tf.should_ignore(text):
             return
         prep = tf.prepare(text)
@@ -557,8 +631,9 @@ class LiveDict:
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="实时词典")
-    ap.add_argument("--db", default=DEFAULT_DB, help="词库文件路径")
+    ap = argparse.ArgumentParser(description="LiveDict")
+    ap.add_argument("--db", default=DEFAULT_DB, help="path to the dictionary database")
+    ap.add_argument("--restarted", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
 
     app = QApplication(sys.argv)
@@ -566,17 +641,20 @@ def main() -> int:
     app.setApplicationName("LiveDict")
     app.setFont(QFont(SANS_LIST))
     signal.signal(signal.SIGINT, signal.SIG_DFL)
+    pref = QSettings("LiveDict", "LiveDict").value("ui_lang", "auto")
+    set_ui(system_ui() if pref == "auto" else pref)
 
     if not os.path.exists(args.db):
-        msg = f"找不到词库 {args.db}。\n源码运行时请先执行 python tools/build_dict.py。"
+        msg = tr("找不到词库 {path}。\n源码运行时请先执行 python tools/download_data.py 和 python tools/build_dict.py。",
+                 path=args.db)
         print(msg, file=sys.stderr)
         from PySide6.QtWidgets import QMessageBox
-        QMessageBox.critical(None, "实时词典", msg)       # 打包后没有命令行，用对话框提示
+        QMessageBox.critical(None, tr("实时词典"), msg)       # 打包后没有命令行，用对话框提示
         return 1
     # 只允许运行一个实例，避免快捷键冲突和重复监听
     from PySide6.QtCore import QLockFile
     lock = QLockFile(os.path.join(os.environ.get("TEMP", ROOT), "livedict.lock"))
-    if not lock.tryLock(100):
+    if not lock.tryLock(10000 if args.restarted else 100):    # 切换界面语言重启时，等旧进程退出
         return 0
     _ld = LiveDict(app, args.db)  # noqa: F841
     selftest = os.environ.get("LIVEDICT_SELFTEST")

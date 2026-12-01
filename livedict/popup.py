@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCompleter, QFrame, QGraphicsDropShadowEffect, QH
                                QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from .entryview import EntryView
+from .i18n import tr
 from .theme import ICON_BACK, ICON_CLOSE, ICON_PIN, ICON_PINNED, stylesheet
 
 AUTO_HIDE_MS = 8000
@@ -45,17 +46,17 @@ class Popup(QWidget):
         # 顶栏：后退、搜索、钉住、关闭
         bar = QHBoxLayout()
         bar.setSpacing(4)
-        self.back_btn = self._icon_btn(ICON_BACK, "后退（Alt+←）")
+        self.back_btn = self._icon_btn(ICON_BACK, tr("后退（Alt+←）"))
         self.back_btn.clicked.connect(self.go_back)
         self.search = QLineEdit()
         self.search.setObjectName("search")
-        self.search.setPlaceholderText("查词…")
+        self.search.setPlaceholderText(tr("查词…"))
         self.search.returnPressed.connect(self._on_return)
         self.search.textEdited.connect(self._on_edit)
-        self.pin_btn = self._icon_btn(ICON_PIN, "钉住（不自动收起）")
+        self.pin_btn = self._icon_btn(ICON_PIN, tr("钉住（不自动收起）"))
         self.pin_btn.setCheckable(True)
         self.pin_btn.toggled.connect(self._on_pin)
-        close_btn = self._icon_btn(ICON_CLOSE, "关闭（Esc）")
+        close_btn = self._icon_btn(ICON_CLOSE, tr("关闭（Esc）"))
         close_btn.clicked.connect(self.fade_out)
         bar.addWidget(self.back_btn)
         bar.addWidget(self.search, 1)

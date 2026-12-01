@@ -9,7 +9,8 @@ from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QCursor, QGuiApplication
 from PySide6.QtWidgets import QGraphicsDropShadowEffect, QHBoxLayout, QPushButton, QWidget
 
-from .theme import SANS
+from .i18n import tr, ui
+from .theme import ICONS, SANS
 
 HIDE_MS = 4000
 
@@ -29,11 +30,13 @@ class SelButton(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
-        self.btn = QPushButton("译")
+        # 中文界面显示“译”，英文界面显示翻译图标（Segoe Fluent Icons 的 Translate）
+        self._icon = ui() != "zh"
+        self.btn = QPushButton("\uE8C1" if self._icon else "译")
         self.btn.setCursor(Qt.PointingHandCursor)
         self.btn.setFocusPolicy(Qt.NoFocus)
         self.btn.setFixedSize(34, 26)
-        self.btn.setToolTip("用实时词典翻译选中的文字")
+        self.btn.setToolTip(tr("用实时词典翻译选中的文字"))
         self.btn.clicked.connect(self._click)
         lay.addWidget(self.btn)
         sh = QGraphicsDropShadowEffect(self.btn)
@@ -48,7 +51,7 @@ class SelButton(QWidget):
     def apply_theme(self, t: dict):
         self.btn.setStyleSheet(
             f"QPushButton {{ background:{t['accent']}; color:white; border:none; border-radius:13px;"
-            f" font-family:{SANS}; font-size:13px; font-weight:600; }}"
+            f" font-family:{ICONS if self._icon else SANS}; font-size:13px; font-weight:600; }}"
             f"QPushButton:hover {{ background:{QColor(t['accent']).darker(115).name()}; }}")
 
     def offer(self):

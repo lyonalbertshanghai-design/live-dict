@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QFrame, QGridLayout, QHBoxLayout, QLabel, QPushBu
                                QVBoxLayout, QWidget)
 
 from .flowlayout import FlowBox
+from .i18n import sense_tag, tr
 from .theme import ICON_SPEAK, MONO, pos_colors
 
 SENSES_SHOWN = 4      # 每个词性默认显示的义项数，其余点“更多”展开
@@ -17,16 +18,6 @@ DOMAIN = {"计": "计算机", "医": "医学", "经": "经济", "法": "法律",
           "农": "农业", "军": "军事", "体": "体育", "天": "天文", "化工": "化工", "网络": "网络",
           "测": "测绘", "矿": "矿业", "船": "船舶", "航": "航空", "海": "海洋", "动": "动物",
           "植": "植物", "地质": "地质", "气": "气象", "心": "心理", "语": "语言", "统": "统计"}
-SENSE_TAGS = {"computing": "计算机", "mathematics": "数学", "physics": "物理", "chemistry": "化学",
-              "biology": "生物", "medicine": "医学", "law": "法律", "economics": "经济",
-              "finance": "金融", "statistics": "统计", "linguistics": "语言学", "grammar": "语法",
-              "programming": "编程", "software": "软件", "networking": "网络", "music": "音乐",
-              "sports": "体育", "military": "军事", "business": "商务", "engineering": "工程",
-              "electrical-engineering": "电气工程", "electronics": "电子", "telecommunications": "通信",
-              "informal": "非正式", "formal": "正式", "slang": "俚语", "colloquial": "口语",
-              "figuratively": "比喻", "derogatory": "贬义", "humorous": "幽默", "dated": "较旧",
-              "transitive": "及物", "intransitive": "不及物", "US": "美式", "UK": "英式",
-              "British": "英式", "ergative": "作格", "idiomatic": "习语", "literary": "文学"}
 SENSE_TAGS_SKIP = {"form-of", "alt-of", "not-comparable", "comparable", "countable", "uncountable",
                    "usually", "plural", "singular", "in-plural", "no-plural", "also", "often",
                    "sciences", "human-sciences", "natural-sciences", "applied-sciences",
@@ -56,6 +47,7 @@ class EntryView(QWidget):
         self.lay.setSpacing(6)
         self.tts_ok = True
         self.uk_voice = False
+        self.show_zh = True        # 翻译目标不是中文时隐藏中文释义、短语中文和例句中文
         self._senses: dict[str, QLabel] = {}      # "n.2" → 义项控件，用于语境高亮
         self._expanders: dict[str, object] = {}   # 词性 → 展开“更多义项”的函数
 
@@ -80,7 +72,7 @@ class EntryView(QWidget):
         if lb is None:
             return False
         lb.setStyleSheet(f"background:{self.t['match_bg']}; border-radius:6px; padding:2px 4px;")
-        lb.setToolTip("语境中的意思")
+        lb.setToolTip(tr("语境中的意思"))
         return True
 
     def sense_list(self, entry: dict, per_pos: int = 30) -> list[str]:
@@ -88,7 +80,7 @@ class EntryView(QWidget):
         out = []
         for pos, senses in entry.get("groups", []):
             for i, s in enumerate(senses[:per_pos], 1):
-                zh = "；".join(s.get("zh", []))
+                zh = "；".join(s.get("zh", [])) if self.show_zh else ""
                 out.append(f"{pos}{i} {s['en'][:90]}" + (f"（{zh}）" if zh else ""))
         if not out:   # 只有中文释义的词条
             for p, _, txt in entry.get("zh", []):
@@ -155,7 +147,7 @@ class EntryView(QWidget):
         b = QPushButton(text)
         b.setObjectName(kind)
         b.setCursor(Qt.PointingHandCursor)
-        b.setToolTip(tip or f"查询 {word}")
+        b.setToolTip(tip or tr("查询 {w}", w=word))
         b.clicked.connect(lambda: self.wordClicked.emit(word))
         return b
 
@@ -177,9 +169,9 @@ class EntryView(QWidget):
         if clear:
             self.clear()
         self.lay.addWidget(self._label(query, "head"))
-        self.lay.addWidget(self._label("词库未收录", "muted", sel=False))
+        self.lay.addWidget(self._label(tr("词库未收录"), "muted", sel=False))
         if suggestions:
-            self._section("你是不是要找")
+            self._section(tr("你是不是要找"))
             self._flow([self._chip(s, s) for s in suggestions])
         if hint:
             self.lay.addWidget(self._label(hint, "muted"))
@@ -195,7 +187,7 @@ class EntryView(QWidget):
         row = QHBoxLayout()
         row.setSpacing(6)
         sp = self._speak_btn(sentence, "us")
-        sp.setToolTip("朗读原文（系统英文语音）" if self.tts_ok else sp.toolTip())
+        sp.setToolTip(tr("朗读原文（系统英文语音）") if self.tts_ok else sp.toolTip())
         row.addWidget(sp, 0, Qt.AlignTop)
         row.addWidget(self._label(f"<span style='color:{t['text2']}'>{s}</span>", rich=True), 1)
         self.lay.addLayout(row)
@@ -208,7 +200,7 @@ class EntryView(QWidget):
                 c.setStyleSheet(f"border-color:{t['accent']}; color:{t['accent']};")
             chips.append(c)
         if chips:
-            self._section("句中生词")
+            self._section(tr("句中生词"))
             self._flow(chips)
 
     # ---------- 词条 ----------
@@ -224,21 +216,21 @@ class EntryView(QWidget):
         head.addWidget(self._label(e["w"], "head", wrap=False))
         note = None
         if res.via:
-            note = self._label(f"← 还原自 {res.via}", "muted", sel=False, wrap=False)
+            note = self._label(tr("← 还原自 {w}", w=res.via), "muted", sel=False, wrap=False)
         elif res.weak:
-            note = self._label("大小写不一致，可能不是你要找的", "muted", sel=False, wrap=False)
+            note = self._label(tr("大小写不一致，可能不是你要找的"), "muted", sel=False, wrap=False)
         if note:
             head.addWidget(note, 0, Qt.AlignBottom)
         head.addStretch(1)
         self.lay.addLayout(head)
         if res.also:
-            b = QPushButton(f"也是 {res.also} 的变形 →")
+            b = QPushButton(tr("也是 {w} 的变形 →", w=res.also))
             b.setObjectName("link")
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda: self.wordClicked.emit(res.also))
             self.lay.addWidget(b, 0, Qt.AlignLeft)
         if res.suggestions:
-            row = [self._label("你是不是要找", "muted", sel=False, wrap=False)]
+            row = [self._label(tr("你是不是要找"), "muted", sel=False, wrap=False)]
             row += [self._chip(s, s) for s in res.suggestions]
             self._flow(row)
 
@@ -249,7 +241,7 @@ class EntryView(QWidget):
         shown = False
         for key, label in (("uk", "英"), ("us", "美")):
             if ph.get(key):
-                prow.addWidget(self._label(f"{label} {ph[key]}", "mono", wrap=False))
+                prow.addWidget(self._label(f"{tr(label)} {ph[key]}", "mono", wrap=False))
                 prow.addWidget(self._speak_btn(e["w"], key, e.get("au")))
                 prow.addSpacing(10)
                 shown = True
@@ -263,11 +255,12 @@ class EntryView(QWidget):
         self.lay.addLayout(prow)
 
         # 考试与词频标签
-        tags = [self._tag(x) for x in e.get("tags", [])]
+        cn_exams = {"中考", "高考", "CET4", "CET6", "考研"}      # 只对中文用户有意义
+        tags = [self._tag(tr(x)) for x in e.get("tags", []) if self.show_zh or x not in cn_exams]
         if e.get("oxford"):
-            tags.append(self._tag("牛津3000"))
+            tags.append(self._tag(tr("牛津3000")))
         if e.get("collins"):
-            tags.append(self._tag("柯林斯 " + "★" * e["collins"], neutral=True))
+            tags.append(self._tag(tr("柯林斯 {stars}", stars="★" * e["collins"]), neutral=True))
         if e.get("frq"):
             tags.append(self._tag(f"COCA #{e['frq']:,}", neutral=True))
         elif e.get("bnc"):
@@ -278,16 +271,18 @@ class EntryView(QWidget):
         # 词形变化
         forms = [(k, v) for k, v in e.get("forms", []) if v and v.lower() != e["w"].lower()]
         if forms:
-            parts = " · ".join(f"{esc(k)} <span style='color:{t['text2']}'>{esc(v)}</span>" for k, v in forms)
+            parts = " · ".join(f"{esc(tr(k))} <span style='color:{t['text2']}'>{esc(v)}</span>" for k, v in forms)
             self.lay.addWidget(self._label(f"<span style='color:{t['muted']}'>{parts}</span>", rich=True))
 
         self._hr()
 
         # 按词性分组的义项
-        zh = e.get("zh", [])
+        zh = e.get("zh", []) if self.show_zh else []
         any_group = False
         for pos, senses in e.get("groups", []):
             lines = [(orig, txt) for p, orig, txt in zh if p == pos and txt]
+            if not self.show_zh:
+                lines = []
             if not senses and not lines:
                 continue
             any_group = True
@@ -310,22 +305,22 @@ class EntryView(QWidget):
 
         # 搭配与短语
         if e.get("phr"):
-            self._section("搭配与短语")
-            self._flow([self._chip(f"{p}  {z}" if z else p, p) for p, z in e["phr"]])
+            self._section(tr("搭配与短语"))
+            self._flow([self._chip(f"{p}  {z}" if z and self.show_zh else p, p) for p, z in e["phr"]])
         # 同义、反义
         if e.get("syn") or e.get("ant"):
-            self._section("同义 · 反义")
-            self._flow([self._chip(s, s, "syn", f"同义词，查询 {s}") for s in e.get("syn", [])] +
-                       [self._chip(s, s, "ant", f"反义词，查询 {s}") for s in e.get("ant", [])])
+            self._section(tr("同义 · 反义"))
+            self._flow([self._chip(s, s, "syn", tr("同义词，查询 {w}", w=s)) for s in e.get("syn", [])] +
+                       [self._chip(s, s, "ant", tr("反义词，查询 {w}", w=s)) for s in e.get("ant", [])])
         # 双语例句
         if e.get("sent"):
-            self._section("双语例句")
+            self._section(tr("双语例句") if self.show_zh else tr("例句"))
             for en, zh_s in e["sent"]:
                 hl = re.sub(rf"(?i)\b({re.escape(esc(e['w']))}\w*)",
                             rf"<span style='color:{t['accent']}'>\1</span>", esc(en))
+                zh_html = f"<br><span style='color:{t['muted']}'>{esc(zh_s)}</span>" if self.show_zh else ""
                 self.lay.addWidget(self._label(
-                    f"<span style='color:{t['text2']}'>{hl}</span><br>"
-                    f"<span style='color:{t['muted']}'>{esc(zh_s)}</span>", rich=True))
+                    f"<span style='color:{t['text2']}'>{hl}</span>{zh_html}", rich=True))
 
     def _tag(self, text, neutral=False):
         lb = QLabel(text)
@@ -336,15 +331,15 @@ class EntryView(QWidget):
         b = QPushButton(ICON_SPEAK)
         b.setObjectName("speak")
         b.setCursor(Qt.PointingHandCursor)
-        name = "英式" if accent == "uk" else "美式"
+        name = tr("英式" if accent == "uk" else "美式")
         if (audio or {}).get(accent):
-            tip = f"{name}真人发音（Wiktionary 录音，首次播放需联网，之后离线可用）"
+            tip = tr("{name}真人发音（Wiktionary 录音，首次播放需联网，之后离线可用）", name=name)
         elif not self.tts_ok:
-            tip = "未安装英文语音：设置 → 时间和语言 → 语音 → 添加语音 → English (United States)"
+            tip = tr("未安装英文语音：设置 → 时间和语言 → 语音 → 添加语音 → English (United States)")
         elif accent == "uk" and not self.uk_voice:
-            tip = "没有英式录音和英式语音，用美式语音朗读"
+            tip = tr("没有英式录音和英式语音，用美式语音朗读")
         else:
-            tip = f"{name}发音（系统语音）"
+            tip = tr("{name}发音（系统语音）", name=name)
         b.setToolTip(tip)
         b.clicked.connect(lambda: self.speak.emit(word, accent))
         return b
@@ -388,7 +383,7 @@ class EntryView(QWidget):
         add_rows(senses[:SENSES_SHOWN], 1)
         rest = senses[SENSES_SHOWN:]
         if rest:
-            more = QPushButton(f"更多 {len(rest)} 条义项")
+            more = QPushButton(tr("更多 {n} 条义项", n=len(rest)))
             more.setObjectName("link")
             more.setCursor(Qt.PointingHandCursor)
 
@@ -408,12 +403,13 @@ class EntryView(QWidget):
     def _sense_html(self, s):
         t = self.t
         parts = []
-        if s.get("zh"):
-            parts.append(f"<span style='color:{t['text']}; font-size:14px'>{esc('；'.join(s['zh']))}</span>")
-        tags = [SENSE_TAGS.get(x, x) for x in s.get("tag", []) if x not in SENSE_TAGS_SKIP][:2]
+        zh = s.get("zh") if self.show_zh else None
+        if zh:
+            parts.append(f"<span style='color:{t['text']}; font-size:14px'>{esc('；'.join(zh))}</span>")
+        tags = [sense_tag(x) for x in s.get("tag", []) if x not in SENSE_TAGS_SKIP][:2]
         tag_html = (f"<span style='color:{t['accent']}; font-size:11px'>{esc(' · '.join(tags))}</span>&nbsp; "
                     if tags else "")
-        en_color = t["text2"] if s.get("zh") else t["text"]
+        en_color = t["text2"] if zh else t["text"]
         parts.append(f"{tag_html}<span style='color:{en_color}; font-size:12px'>{esc(s['en'])}</span>")
         for ex in s.get("ex", [])[:2]:
             parts.append(f"<span style='color:{t['muted']}; font-size:12px'><i>{esc(ex)}</i></span>")

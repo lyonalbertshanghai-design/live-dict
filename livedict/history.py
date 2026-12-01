@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QLineEdit, QListWidget, QLis
                                QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from .cache import default_dir
+from .i18n import tr
 from .theme import MONO, SANS
 
 
@@ -58,13 +59,13 @@ class HistoryStore:
 def _ago(ts: float) -> str:
     d = time.time() - ts
     if d < 60:
-        return "刚刚"
+        return tr("刚刚")
     if d < 3600:
-        return f"{int(d // 60)} 分钟前"
+        return tr("{n} 分钟前", n=int(d // 60))
     if d < 86400:
-        return f"{int(d // 3600)} 小时前"
+        return tr("{n} 小时前", n=int(d // 3600))
     if d < 86400 * 7:
-        return f"{int(d // 86400)} 天前"
+        return tr("{n} 天前", n=int(d // 86400))
     return time.strftime("%Y-%m-%d", time.localtime(ts))
 
 
@@ -74,18 +75,18 @@ class HistoryWindow(QWidget):
     def __init__(self, store: HistoryStore, theme: dict):
         super().__init__(None, Qt.Window)
         self.store = store
-        self.setWindowTitle("查词历史 · 实时词典")
+        self.setWindowTitle(tr("查词历史 · 实时词典"))
         self.resize(460, 560)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 12, 14, 12)
         lay.setSpacing(8)
         top = QHBoxLayout()
         self.filter = QLineEdit()
-        self.filter.setPlaceholderText("筛选单词或释义")
+        self.filter.setPlaceholderText(tr("筛选单词或释义"))
         self.filter.textChanged.connect(self.refresh)
         self.count = QLabel()
         self.count.setObjectName("muted")
-        clear_btn = QPushButton("清空历史")
+        clear_btn = QPushButton(tr("清空历史"))
         clear_btn.clicked.connect(self._clear)
         top.addWidget(self.filter, 1)
         top.addWidget(self.count)
@@ -95,7 +96,7 @@ class HistoryWindow(QWidget):
         self.list.itemActivated.connect(self._activate)
         self.list.itemClicked.connect(self._activate)
         lay.addWidget(self.list, 1)
-        hint = QLabel("单击一行在词典窗口中查看。历史只保存在本机。")
+        hint = QLabel(tr("单击一行在词典窗口中查看。历史只保存在本机。"))
         hint.setObjectName("muted")
         lay.addWidget(hint)
         self.apply_theme(theme)
@@ -135,7 +136,7 @@ class HistoryWindow(QWidget):
             h.setSpacing(1)
             line1 = QLabel(f"<span style='font-family:{MONO}; font-size:14px; color:{t['text']}'>{word}</span>"
                            f"&nbsp;&nbsp;<span style='color:{t['muted']}; font-size:11px'>"
-                           f"{_ago(last)}{'' if count == 1 else f' · 查过 {count} 次'}</span>")
+                           f"{_ago(last) if count == 1 else tr('{when} · 查过 {n} 次', when=_ago(last), n=count)}</span>")
             h.addWidget(line1)
             if brief:
                 b = QLabel(brief)
@@ -148,13 +149,13 @@ class HistoryWindow(QWidget):
             item.setSizeHint(w.sizeHint())
             self.list.addItem(item)
             self.list.setItemWidget(item, w)
-        self.count.setText(f"{len(rows)} 条")
+        self.count.setText(tr("{n} 条", n=len(rows)))
 
     def _activate(self, item):
         self.wordActivated.emit(item.data(Qt.UserRole))
 
     def _clear(self):
-        if QMessageBox.question(self, "清空历史", "确定清空全部查词历史吗？此操作不能撤销。") == QMessageBox.Yes:
+        if QMessageBox.question(self, tr("清空历史"), tr("确定清空全部查词历史吗？此操作不能撤销。")) == QMessageBox.Yes:
             self.store.clear()
             self.refresh()
 

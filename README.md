@@ -1,6 +1,6 @@
 # LiveDict
 
-**An offline English–Chinese pop-up dictionary for Windows, with optional AI translation.**
+**An offline pop-up English dictionary for Windows, with optional AI translation into 20 languages.**
 Double-click any English word in almost any app and its dictionary entry pops up in the corner of the screen.
 Select a sentence and click **译** to translate it.
 
@@ -21,8 +21,12 @@ Select a sentence and click **译** to translate it.
   or press **Ctrl+Alt+T** in any app; or right-click → *用实时词典翻译* in Edge/Chrome with the bundled extension.
   Shows the original text, the translation, and the rare words in it.
 - **In-context meaning (optional, uses AI)** — for a word inside a sentence, AI picks the matching dictionary sense and highlights it.
-- **Terms the dictionary doesn't know** (*kubernetes*, *LoRA*) are explained by AI, clearly labelled.
+- **Terms the dictionary doesn't know** (*kubernetes*, *LoRA*) and words in other languages are explained by AI, clearly labelled.
 - Handles pages whose text has no real spaces (papers converted from PDF): `spanning1,156tasks` → `spanning 1,156 tasks`.
+- **Multilingual** — choose what to translate into (tray → *Translate into*: Chinese, English, Japanese, Korean, Spanish,
+  French, German, Portuguese, Russian, Arabic, Hindi, … 20 languages). Text in *any* language can be translated or explained by AI.
+  The offline dictionary is English: Chinese users see Chinese and English side by side, everyone else sees English definitions.
+- Interface in English or Chinese (follows the system language; tray → *Interface language*).
 - Dark and light themes, history window, global hotkeys, autostart.
 
 ## AI is optional and uses *your own* API key
@@ -121,6 +125,7 @@ python tests/live_api_check.py               # real API call - costs a fraction 
 - `livedict/dictdb.py` — lookup, lemmatization, completion, spelling suggestions
 - `livedict/segment.py` — re-inserts spaces into glued text
 - `livedict/llm.py`, `livedict/cache.py` — Claude API calls (streaming) and the local result cache
+- `livedict/i18n.py`, `livedict/langid.py` — interface strings / target languages, and rough language detection
 - `livedict/tts.py` — recordings and system voice
 - `livedict/bridge.py`, `browser-extension/` — right-click translation from the browser (localhost only)
 - `tools/download_data.py`, `tools/build_dict.py`, `tools/package.py` — data download, dictionary build, packaging
@@ -141,8 +146,9 @@ see `THIRD_PARTY_NOTICES.txt`:
 
 ## 中文说明
 
-Windows 上的离线英汉词典，翻译功能可选，由 AI 提供。在几乎任何程序里双击英文单词，屏幕右下角就会弹出词条；划选一句话后点“译”就能翻译。
+Windows 上的离线英语词典（中文用户看中英对照），翻译功能可选，由 AI 提供，可以翻译成 20 种语言。在几乎任何程序里双击英文单词，屏幕右下角就会弹出词条；划选一句话后点“译”就能翻译。
 
+- **多语言**：托盘菜单“翻译成”可选 20 种语言（中文、英语、日语、韩语、西班牙语、法语、德语、俄语、阿拉伯语等）；任何语言的文字都能用 AI 翻译或解释。界面有中文和英文两种，默认跟随系统语言。
 - **离线词典**：收录约 9.4 万常用词（总计 77.8 万条），每条有英美音标和真人发音、中英对照的义项、例句、词形变化、短语、同义词和反义词、考试标签和词频；支持词形还原、拼写建议和搜索补全。
 - **取词方式**：双击单词；划选或三击句子后点“译”；选中后按 Ctrl+Alt+T；或在 Edge/Chrome 里右键选择“用实时词典翻译”（需要安装 `browser-extension` 扩展）。
 - **AI 是可选的**：整句翻译、语境义项匹配、生词解释这三项需要联网，用的是**你自己的** Anthropic API 密钥（环境变量 `ANTHROPIC_API_KEY`，本项目不附带任何密钥）。费用很低，翻译一段话约 0.0003–0.0005 美元，1 美元能翻译几千次；同样的内容会缓存在本地，不会重复收费。在托盘菜单里关闭 AI 就完全离线、免费。
