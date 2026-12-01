@@ -84,6 +84,7 @@ class AIClient:
         self._live: set[int] = set()
         self._client: anthropic.Anthropic | None = None
         self._mock = bool(os.environ.get("LIVEDICT_AI_MOCK"))
+        self.usage: dict[int, tuple[int, int]] = {}      # job_id → (输入 token, 输出 token)，供测试和统计
 
     def cancel_all(self) -> None:
         """让所有进行中的请求失效：它们后续的输出会被丢弃，连接随即关闭。"""
@@ -152,6 +153,7 @@ class AIClient:
                     buf.append(piece)
                     sig.chunk.emit(job, piece)
                 final = stream.get_final_message()
+            self.usage[job] = (final.usage.input_tokens, final.usage.output_tokens)
             note = ""
             if final.stop_reason == "refusal":
                 note = tr("模型拒绝回答这段内容。")
