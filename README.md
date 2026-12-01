@@ -1,0 +1,150 @@
+# LiveDict
+
+**An offline English–Chinese pop-up dictionary for Windows, with optional AI translation.**
+Double-click any English word in almost any app and its dictionary entry pops up in the corner of the screen.
+Select a sentence and click **译** to translate it.
+
+[中文说明](#中文说明)
+
+## Features
+
+- **Double-click lookup, everywhere** — browsers, PDF readers, Word, email, the Claude desktop app, terminals.
+  Text is read through Windows UI Automation, so the clipboard is not touched and no keys are sent.
+- **Full offline dictionary** (~94,000 common words, 778,000 entries in total) built from ECDICT, Wiktionary,
+  Open English WordNet and Tatoeba: UK/US phonetics, senses grouped by part of speech with Chinese and English side by side,
+  examples, inflections, phrases, synonyms/antonyms you can click, exam tags and word frequency.
+  Lemmatization (*paradigms* → *paradigm*, *ran* → *run*), spelling suggestions, search box with completion.
+  Lookups take a few milliseconds.
+- **Pronunciation** — real human recordings from Wiktionary (UK/US, ~39,000 words; downloaded once, then cached),
+  falling back to the Windows English voice.
+- **Sentence translation (optional, uses AI)** — drag-select or triple-click English and a small **译** button appears;
+  or press **Ctrl+Alt+T** in any app; or right-click → *用实时词典翻译* in Edge/Chrome with the bundled extension.
+  Shows the original text, the translation, and the rare words in it.
+- **In-context meaning (optional, uses AI)** — for a word inside a sentence, AI picks the matching dictionary sense and highlights it.
+- **Terms the dictionary doesn't know** (*kubernetes*, *LoRA*) are explained by AI, clearly labelled.
+- Handles pages whose text has no real spaces (papers converted from PDF): `spanning1,156tasks` → `spanning 1,156 tasks`.
+- Dark and light themes, history window, global hotkeys, autostart.
+
+## AI is optional and uses *your own* API key
+
+Everything except sentence translation, in-context meaning and term explanations works fully offline and is free.
+
+The AI features call **Claude Haiku 5.5** through the Anthropic API with **your own key** — this project never ships a key.
+Set it as an environment variable (never in a file):
+
+```powershell
+setx ANTHROPIC_API_KEY "sk-ant-..."     # then sign out and in again, or restart the app
+```
+
+Get a key at <https://console.anthropic.com>. Typical cost with Claude Haiku 5.5 ($0.10 / $0.50 per million input/output tokens):
+
+| Action | Approx. cost |
+|---|---|
+| Explain one unknown term | ~$0.0002 |
+| Pick the sense of a word in a sentence | ~$0.0001–0.0003 |
+| Translate a paragraph (~170 words) | ~$0.0003–0.0005 |
+
+So $1 covers a few thousand translations. Results are cached locally, so the same text is never paid for twice.
+Turn AI off from the tray menu (*启用 AI（联网）*) to stay completely offline. You can also set a monthly spend limit in the Anthropic Console.
+
+**What is sent where**
+- To Anthropic (only when AI is on): the selected word/sentence (up to 1,200 characters) and, for in-context meaning, the dictionary senses of that word.
+  Selections that look like API keys, passwords or tokens are never sent.
+- To upload.wikimedia.org (only when AI is on, i.e. not in offline mode): requests for pronunciation recordings of words you play.
+- The browser extension only talks to the dictionary on `127.0.0.1`, using a random token that web pages cannot read.
+- History and the AI cache stay in `%APPDATA%\LiveDict\`.
+
+## Install (Windows 10/11, Python 3.10+)
+
+```powershell
+git clone https://github.com/lyonalbertshanghai-design/live-dict.git
+cd live-dict
+pip install -r requirements.txt
+python tools/download_data.py     # one time: downloads ~615 MB of dictionary sources into data/raw/
+python tools/build_dict.py        # one time: builds data/dict.db (~275 MB, 1–2 minutes)
+pythonw run.pyw                   # start (no console window); a tray icon appears
+```
+
+After building, `data/raw/` can be deleted. Quit from the tray icon's menu → *退出*.
+To start with Windows: tray menu → *开机自启* (writes `HKCU\...\Run\LiveDict`; uncheck to remove).
+
+### Browser extension (optional, for right-click translation)
+
+1. Open `edge://extensions` (or `chrome://extensions`) and turn on **Developer mode**.
+2. Click **Load unpacked** and choose the `browser-extension` folder of this repository.
+
+Works on web pages and on PDFs opened in the browser. The dictionary must be running.
+
+### Packaged .exe (optional)
+
+```powershell
+pip install pyinstaller
+python tools/package.py           # output in dist\LiveDict\ (~375 MB including the dictionary)
+```
+
+Note: with Windows 11 **Smart App Control** turned on, an unsigned `LiveDict.exe` is blocked silently.
+Running from source with `pythonw run.pyw` is not affected (pythonw.exe is signed), which is why it is the recommended way.
+
+## Usage
+
+| Action | What happens |
+|---|---|
+| Double-click an English word | Dictionary entry pops up (bottom-right, stays until closed) |
+| Drag-select / triple-click a sentence → click **译** | Translation page |
+| Select text → **Ctrl+Alt+T** | Translation page (any app, e.g. email) |
+| Right-click selection in Edge/Chrome → *用实时词典翻译* | Translation page |
+| **Ctrl+Alt+D** | Show/hide the dictionary window with the search box |
+| Click a phrase / synonym / suggestion | Jump to that entry; **Alt+←** goes back |
+| 🔊 | Play pronunciation; on the translation page, read the whole text aloud |
+
+Copy-to-lookup is off by default (it fires too often in editors and terminals) and can be enabled from the tray menu.
+Simulated Ctrl+C is used only as a fallback in PDF readers, browsers, mail and Office apps that don't expose their selection —
+never in terminals or code editors, and your clipboard is restored right after.
+
+## Tests
+
+```powershell
+python tests/test_textfilter.py              # unit tests for text filtering
+python tests/check_dict.py                   # sample entries and lookup times
+python tests/smoke_ui.py <out_dir> dark      # UI screenshots (temporarily uses the clipboard)
+python tests/smoke_ai.py <out_dir> dark ok   # AI sections with a mocked AI (no network)
+python tests/smoke_history.py <out_dir>      # history window and hotkey
+python tests/live_api_check.py               # real API call - costs a fraction of a cent
+```
+
+## Project layout
+
+- `livedict/app.py` — entry point, tray menu, wiring
+- `livedict/selection.py` — double-click / drag-select detection, UI Automation reading, copy fallback
+- `livedict/selbutton.py` — the floating **译** button
+- `livedict/popup.py`, `livedict/entryview.py`, `livedict/aiview.py`, `livedict/theme.py` — the pop-up window
+- `livedict/dictdb.py` — lookup, lemmatization, completion, spelling suggestions
+- `livedict/segment.py` — re-inserts spaces into glued text
+- `livedict/llm.py`, `livedict/cache.py` — Claude API calls (streaming) and the local result cache
+- `livedict/tts.py` — recordings and system voice
+- `livedict/bridge.py`, `browser-extension/` — right-click translation from the browser (localhost only)
+- `tools/download_data.py`, `tools/build_dict.py`, `tools/package.py` — data download, dictionary build, packaging
+
+## Data sources and licenses
+
+The code is MIT-licensed (see `LICENSE`). The dictionary data is downloaded by you and keeps its own licenses —
+see `THIRD_PARTY_NOTICES.txt`:
+
+| Source | Used for | License |
+|---|---|---|
+| [ECDICT](https://github.com/skywind3000/ECDICT) | Chinese meanings, phonetics, inflections, exam tags, COCA/BNC frequency | MIT |
+| [Wiktionary](https://en.wiktionary.org) via [kaikki.org](https://kaikki.org) | Senses, examples, phrases, UK/US IPA, recordings | CC BY-SA 4.0 |
+| [Open English WordNet 2025](https://github.com/globalwordnet/english-wordnet) | English definitions, synonyms/antonyms | CC BY 4.0 |
+| [Tatoeba](https://tatoeba.org) via [manythings.org](https://www.manythings.org/anki/) | English–Chinese example sentences | CC BY 2.0 FR |
+
+---
+
+## 中文说明
+
+Windows 上的离线英汉词典，翻译功能可选，由 AI 提供。在几乎任何程序里双击英文单词，屏幕右下角就会弹出词条；划选一句话后点“译”就能翻译。
+
+- **离线词典**：收录约 9.4 万常用词（总计 77.8 万条），每条有英美音标和真人发音、中英对照的义项、例句、词形变化、短语、同义词和反义词、考试标签和词频；支持词形还原、拼写建议和搜索补全。
+- **取词方式**：双击单词；划选或三击句子后点“译”；选中后按 Ctrl+Alt+T；或在 Edge/Chrome 里右键选择“用实时词典翻译”（需要安装 `browser-extension` 扩展）。
+- **AI 是可选的**：整句翻译、语境义项匹配、生词解释这三项需要联网，用的是**你自己的** Anthropic API 密钥（环境变量 `ANTHROPIC_API_KEY`，本项目不附带任何密钥）。费用很低，翻译一段话约 0.0003–0.0005 美元，1 美元能翻译几千次；同样的内容会缓存在本地，不会重复收费。在托盘菜单里关闭 AI 就完全离线、免费。
+- **安装**：见上面的 *Install*。依次运行 `download_data.py`（下载约 615 MB 原始数据）、`build_dict.py`（生成约 275 MB 的词库），最后运行 `pythonw run.pyw`。
+- **注意**：Windows 11 开启“智能应用控制”后，会拦截未签名的 `LiveDict.exe`，所以推荐从源码运行。

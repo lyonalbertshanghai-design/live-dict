@@ -1,0 +1,605 @@
+"""程序入口：监听剪贴板 → 过滤 → 离线查词 → 弹窗显示；AI（可选）补充语境翻译和未收录术语解释。"""
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import signal
+import sys
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import QMimeData, QSettings, QTimer
+from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
+
+from . import autostart
+from . import textfilter as tf
+from .aiview import ContextSection, ExplainSection
+from .bridge import Bridge, ensure_token
+from .cache import AICache, default_dir
+from .dictdb import Dictionary
+from .history import HistoryStore, HistoryWindow
+from .hotkey import GlobalHotkey
+from .llm import AIClient, has_key
+from .popup import Popup
+from .segment import Segmenter
+from .selbutton import SelButton
+from .selection import SelectionWatcher
+from .theme import SANS_LIST, THEMES
+from .tts import Speaker
+
+DEBOUNCE_MS = 150
+TRANSLATE_MAX = 1200          # 右键翻译最多发送的字符数
+EXT_DIR_NAME = "browser-extension"
+RARE_RANK = 5000        # COCA 词频排名在此之后的词，算句中“生词”
+MAX_SENTENCE_WORDS = 6
+STOPWORDS = set("""a an the and or but if then else of to in on at by for with from as is are was were be been
+being it its this that these those i you he she we they them his her our your their not no do does did done
+have has had can could will would shall should may might must about into over under than so such very just
+also only more most other some any all each every what which who whom whose when where why how there here""".split())
+SECRET_NOTE = "疑似密钥或密码，未发送给 AI（离线词典照常查询）。"
+
+if getattr(sys, "frozen", False):          # 打包后：词库放在 LiveDict.exe 旁边的 data 目录
+    ROOT = os.path.dirname(sys.executable)
+else:
+    ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEFAULT_DB = os.path.join(ROOT, "data", "dict.db")
+
+
+def _make_icon(color="#e0a45b") -> QIcon:
+    pm = QPixmap(64, 64)
+    pm.fill(QColor(0, 0, 0, 0))
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setBrush(QColor("#1f2026"))
+    p.setPen(QColor(color))
+    p.drawRoundedRect(4, 4, 56, 56, 12, 12)
+    p.setFont(QFont("Cascadia Mono", 28, QFont.Bold))
+    p.drawText(pm.rect(), 0x84, "D")
+    p.end()
+    return QIcon(pm)
+
+
+class LiveDict:
+    def __init__(self, app: QApplication, db_path: str):
+        self.app = app
+        self.settings = QSettings("LiveDict", "LiveDict")
+        self.theme = THEMES.get(self.settings.value("theme", "dark"), THEMES["dark"])
+        # 复制触发查词：默认关闭（编辑器/终端里频繁复制会反复弹词条）；主要靠双击取词和 Ctrl+Alt+D
+        self.listening = self.settings.value("clip_lookup", False, type=bool)
+        self.ai_on = self.settings.value("ai_on", has_key(), type=bool)
+        self.ctx_expanded = self.settings.value("context_expanded", False, type=bool)
+        self.dict = Dictionary(db_path)
+        # 丢了空格的文字（PDF 转网页的论文等）重新分词；词频表在后台预载
+        self.seg = Segmenter(str(db_path))
+        threading.Thread(target=self.seg._load, daemon=True).start()
+        self.speaker = Speaker(os.path.join(default_dir(), "audio"))
+        self.ai = AIClient(AICache())
+        self.ai.signals.chunk.connect(self._ai_chunk)
+        self.ai.signals.done.connect(self._ai_done)
+        self.ai.signals.failed.connect(self._ai_failed)
+        self._jobs: dict[int, object] = {}      # job_id → 对应的区块（ContextSection / ExplainSection）
+
+        self.popup = Popup(self.theme)
+        self.popup.set_auto_hide(self.settings.value("auto_hide", False, type=bool))
+        self.popup.view.tts_ok = self.speaker.available
+        self.popup.view.uk_voice = self.speaker.has_uk_voice
+        self.speaker.notice.connect(self._footer_note)
+        self.popup.complete_fn = self.dict.complete
+        self.popup.searchRequested.connect(self._on_search)
+        self.popup.backRequested.connect(self._rerender)
+        self._tr_map: dict[str, str] = {}     # 历史里的“译：…”标题 → 原文
+        self.popup.speakRequested.connect(self._speak)
+        self._fit_timer = QTimer(singleShot=True, interval=30)
+        self._fit_timer.timeout.connect(self.popup._fit_keep_scroll)
+
+        self._current_not_found = ""           # 当前页面中未收录、由 AI 解释的词
+        self._sentence = ""                    # 当前句子模式的原句
+        self._sentence_words: list[str] = []
+        self._last_clip: str | None = None
+        self._debounce = QTimer(singleShot=True, interval=DEBOUNCE_MS)
+        self._debounce.timeout.connect(self._handle_clipboard)
+        app.clipboard().dataChanged.connect(self._debounce.start)
+        self.history = HistoryStore()
+        self.history_win: HistoryWindow | None = None
+        # 双击取词：鼠标双击英文后，通过 UI Automation 读取选中文字（不模拟复制）
+        self.dblclick = self.settings.value("dblclick", True, type=bool)
+        self.selection = SelectionWatcher()
+        self.selection.enabled = self.dblclick
+        self.selection.selected.connect(self._handle_selection)
+        self.selection.needCopy.connect(self._copy_fallback)
+        self.selection.translateText.connect(self._hotkey_translate)
+        # 划选/三击英文后鼠标旁出现“译”按钮
+        self.sel_btn_on = self.settings.value("sel_button", True, type=bool)
+        self.selection.sel_button = self.sel_btn_on
+        self.selbtn = SelButton(self.theme)
+        self._offer_text = ""
+        self._offer_at = 0.0
+        self.selbtn.clicked.connect(self._selbtn_click)
+        self.selbtn.hidden.connect(lambda: setattr(self.selection, "button_shown", False))
+        self.selection.offerTranslate.connect(self._offer)
+        self.selection.mouseDown.connect(self.selbtn.maybe_hide)
+        self._suppress_clip = False
+        self._build_tray()
+
+        # 全局快捷键 Ctrl+Alt+D：显示/隐藏查词窗口
+        self.hotkey = GlobalHotkey(app)
+        self.hotkey.activated.connect(self.popup.toggle)
+        app.aboutToQuit.connect(self.hotkey.unregister)
+        # Ctrl+Alt+T：翻译当前选中的文字（任何程序，例如邮件）
+        self.hotkey_tr = GlobalHotkey(app, key="T", hotkey_id=0xD1C8)
+        self.hotkey_tr.activated.connect(self.selection.request_translate)
+        app.aboutToQuit.connect(self.hotkey_tr.unregister)
+        if not self.hotkey_tr.ok:
+            self.tray.showMessage("实时词典", "快捷键 Ctrl+Alt+T 已被其他程序占用，选中翻译可改用浏览器右键菜单。")
+        if not self.hotkey.ok:
+            self.tray.showMessage("实时词典", "快捷键 Ctrl+Alt+D 已被其他程序占用，可用托盘菜单打开查词窗口。")
+
+        # 浏览器扩展：右键菜单“用实时词典翻译”
+        self.bridge = Bridge(ensure_token(self.settings, Path(ROOT) / EXT_DIR_NAME), app)
+        self.bridge.translate.connect(self.translate_text)
+
+    # ---------- 托盘 ----------
+    def _build_tray(self):
+        self.tray = QSystemTrayIcon(_make_icon(), self.app)
+        menu = QMenu()
+        self.act_listen = QAction("复制时查词", menu, checkable=True, checked=self.listening)
+        self.act_listen.toggled.connect(self._set_listening)
+        menu.addAction(self.act_listen)
+        self.act_dbl = QAction("双击取词", menu, checkable=True, checked=self.dblclick)
+        self.act_dbl.toggled.connect(self._set_dblclick)
+        menu.addAction(self.act_dbl)
+        self.act_selbtn = QAction("划选句子后显示“译”按钮", menu, checkable=True, checked=self.sel_btn_on)
+        self.act_selbtn.toggled.connect(self._set_sel_button)
+        menu.addAction(self.act_selbtn)
+        self.act_ai = QAction("启用 AI（联网）", menu, checkable=True, checked=self.ai_on)
+        self.act_ai.toggled.connect(self._set_ai)
+        menu.addAction(self.act_ai)
+        self.act_autohide = QAction("无操作 8 秒后自动收起", menu, checkable=True,
+                                    checked=self.popup.auto_hide)
+        self.act_autohide.toggled.connect(self._set_auto_hide)
+        menu.addAction(self.act_autohide)
+        menu.addAction("查词…（Ctrl+Alt+D）", lambda: self.popup.toggle())
+        menu.addAction("翻译选中文字：Ctrl+Alt+T").setEnabled(False)
+        menu.addAction("查看历史", self._show_history)
+        theme_menu = menu.addMenu("主题")
+        grp = QActionGroup(theme_menu)
+        for key, label in (("dark", "深色"), ("light", "浅色")):
+            a = QAction(label, theme_menu, checkable=True, checked=self.theme["name"] == key)
+            a.triggered.connect(lambda _=False, k=key: self._set_theme(k))
+            grp.addAction(a)
+            theme_menu.addAction(a)
+        self.act_autostart = QAction("开机自启", menu, checkable=True, checked=autostart.is_enabled())
+        self.act_autostart.toggled.connect(self._set_autostart)
+        menu.addAction(self.act_autostart)
+        menu.addSeparator()
+        menu.addAction("退出", self.app.quit)
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(
+            lambda r: self.popup.toggle() if r == QSystemTrayIcon.Trigger else None)
+        self._update_tray_tip()
+        self.tray.show()
+        self._tray_menu = menu
+
+    def _update_tray_tip(self):
+        parts = ["实时词典", "复制查词开" if self.listening else "双击取词",
+                 "AI 开" if self.ai_on else "完全离线"]
+        self.tray.setToolTip(" · ".join(parts))
+
+    def _set_listening(self, on: bool):
+        self.listening = on
+        self.settings.setValue("clip_lookup", on)
+        self._update_tray_tip()
+
+    def _set_dblclick(self, on: bool):
+        self.dblclick = on
+        self.selection.enabled = on
+        self.settings.setValue("dblclick", on)
+
+    def _set_sel_button(self, on: bool):
+        self.sel_btn_on = on
+        self.selection.sel_button = on
+        self.settings.setValue("sel_button", on)
+        if not on:
+            self.selbtn.hide()
+
+    def _offer(self, text: str):
+        """划选/三击结束：像英文句子（至少 3 个英文词、代码符号不多）才显示“译”按钮。"""
+        import time
+        if text:
+            text = self.seg.fix(text)
+            if tf.should_ignore(text) or len(tf.sentence_tokens(text)) < 3:
+                return
+            if tf.code_ratio(text) > 0.3:
+                return                                  # 多半是代码或命令
+            if text == self._offer_text and time.monotonic() - self._offer_at < 8:
+                return                                  # 同一段选区（例如拖动滚动条时）不重复弹
+        self._offer_text, self._offer_at = text, time.monotonic()
+        self.selection.button_shown = True
+        self.selbtn.offer()
+
+    def _selbtn_click(self):
+        if self._offer_text:
+            self.translate_text(self._offer_text)
+        else:
+            self._copy_fallback("tr")                   # PDF 阅读器：前台仍是阅读器，模拟一次复制
+
+    def _set_auto_hide(self, on: bool):
+        self.settings.setValue("auto_hide", on)
+        self.popup.set_auto_hide(on)
+
+    def _set_autostart(self, on: bool):
+        try:
+            autostart.set_enabled(on)
+        except OSError as e:
+            self.tray.showMessage("实时词典", f"无法修改开机自启设置：{e.strerror or e}")
+            self.act_autostart.blockSignals(True)
+            self.act_autostart.setChecked(autostart.is_enabled())
+            self.act_autostart.blockSignals(False)
+
+    def _set_ai(self, on: bool):
+        self.ai_on = on
+        self.settings.setValue("ai_on", on)
+        if not on:
+            self.ai.cancel_all()
+        self._update_tray_tip()
+
+    def _show_history(self):
+        if self.history_win is None:
+            self.history_win = HistoryWindow(self.history, self.theme)
+            self.history_win.wordActivated.connect(self._on_search)
+        self.history_win.show()
+        self.history_win.raise_()
+        self.history_win.activateWindow()
+
+    def _record(self, word: str, brief: str, sentence: str = ""):
+        if sentence and tf.is_sensitive(sentence):
+            sentence = ""          # 含疑似密钥的句子不写入历史
+        try:
+            self.history.add(word, brief, sentence)
+        except Exception:  # noqa: BLE001 —— 历史写入失败不影响查词
+            pass
+
+    def _set_theme(self, key: str):
+        self.theme = THEMES[key]
+        self.settings.setValue("theme", key)
+        self.popup.apply_theme(self.theme)
+        self.selbtn.apply_theme(self.theme)
+        if self.history_win is not None:
+            self.history_win.apply_theme(self.theme)
+        if self.popup._history:
+            self._rerender(self.popup._history[-1])
+
+    def _speak(self, text: str, accent: str):
+        """单词：真人录音优先（“完全离线”时不联网下载）；句子：系统英文语音。"""
+        if len(text.split()) <= 3:
+            e = self.dict.lookup(text).entry
+            audio = e.get("au") if e and e["w"].lower() == text.lower() else None
+            ok = self.speaker.speak_word(text, accent, audio, online=self.ai_on)
+        else:
+            ok = self.speaker.say(text, accent)
+        if not ok:
+            self._footer_note("未安装英文语音：设置 → 时间和语言 → 语音 → 添加语音 → English (United States)")
+
+    def _footer_note(self, msg: str):
+        self.popup.footer.setText(msg)
+        self.popup.footer.show()
+
+    # ---------- AI ----------
+    def _ai_hint(self) -> str:
+        if not self.ai_on:
+            return "AI 已关闭（托盘菜单 → 启用 AI 可解释未收录的术语）。"
+        if not has_key():
+            return "未设置环境变量 ANTHROPIC_API_KEY，AI 不可用。"
+        return ""
+
+    def _ai_ready(self) -> bool:
+        return self.ai_on and has_key()
+
+    def _start_explain(self, sec: ExplainSection, term: str, sentence: str):
+        if tf.is_sensitive(term) or (sentence and tf.is_sensitive(sentence)):
+            sec.set_status(SECRET_NOTE)
+            return
+        self._jobs[self.ai.explain(term, sentence)] = sec
+
+    def _start_context(self, sec: ContextSection, word: str, entry: dict | None):
+        if tf.is_sensitive(sec.sentence):
+            sec.set_status(SECRET_NOTE)
+            return
+        sec.reset()
+        senses = self.popup.view.sense_list(entry) if entry else []
+        self._jobs[self.ai.context(sec.sentence, word if entry else "", senses)] = sec
+
+    def _ai_chunk(self, job: int, piece: str):
+        sec = self._jobs.get(job)
+        if sec is not None:
+            sec.append(piece)
+            self._fit_timer.start()
+
+    def _ai_done(self, job: int, note: str):
+        sec = self._jobs.pop(job, None)
+        if sec is not None:
+            sec.finish(note)
+            self._fit_timer.start()
+            self.popup._arm_auto_hide()
+            if isinstance(sec, ExplainSection) and sec.name_line() and self._current_not_found == sec.term:
+                self._record(sec.term, "AI：" + sec.name_line()[:40])
+
+    def _ai_failed(self, job: int, msg: str):
+        sec = self._jobs.pop(job, None)
+        if sec is not None:
+            sec.set_status(msg, error=True)
+            self._fit_timer.start()
+
+    # ---------- 查询 ----------
+    def _rerender(self, q: str):
+        """后退、换主题时重画历史里的一页（不再写入历史）。"""
+        if q in self._tr_map:
+            self.translate_text(self._tr_map[q], push=False)
+        else:
+            self._sentence, self._sentence_words = "", []
+            self.show_query(q, push=False)
+
+    def translate_text(self, raw: str, push: bool = True):
+        """右键菜单发来的选中文字：单词/短语直接查词，句子或段落显示整句翻译。"""
+        text = self.seg.fix(tf.normalize(raw))
+        if tf.should_ignore(text):
+            return
+        if len(text.split()) <= 4 and not re.search(r"[.!?。！？]$", text):
+            self._sentence, self._sentence_words = "", []
+            self.show_query(text, push=push)
+            return
+        if len(text) > TRANSLATE_MAX:
+            cut = max(text.rfind(". ", 0, TRANSLATE_MAX), text.rfind("? ", 0, TRANSLATE_MAX))
+            text = text[:cut + 1] if cut > TRANSLATE_MAX // 2 else text[:TRANSLATE_MAX] + "…"
+        title = "译：" + (text[:30] + "…" if len(text) > 30 else text)
+        self._tr_map[title] = text
+        if len(self._tr_map) > 60:
+            self._tr_map.pop(next(iter(self._tr_map)))
+        self._sentence, self._sentence_words = text, self._rare_words(text)
+        self.show_query("", push=push, sentence=text, translate_title=title)
+
+    def _on_search(self, q: str):
+        if q in self._tr_map:
+            self.translate_text(self._tr_map[q])
+            return
+        if self._sentence and q in self._sentence_words:
+            self.show_query(q, sentence=self._sentence)     # 句中生词之间切换，保留语境
+        else:
+            self._sentence, self._sentence_words = "", []
+            self.show_query(q)
+
+    def show_query(self, q: str, push: bool = True, sentence: str = "", translate_title: str = ""):
+        """显示一个查询结果。sentence 非空时为句子模式：上方显示原句、生词和语境区。
+        translate_title 非空时为整句翻译页：原文下面直接是展开的 AI 翻译，再下面是句中生词。"""
+        self.ai.cancel_all()
+        self._jobs.clear()
+        res = self.dict.lookup(q) if q else None
+        title = translate_title or (res.query if res else "") or q
+        t0 = self.popup.begin(title, push_history=push and bool(q or translate_title))
+        view = self.popup.view
+        view.clear()
+        ai_ready = self._ai_ready()
+        ctx = None
+        if sentence:
+            if ai_ready:
+                ctx = ContextSection(self.theme, sentence, bool(translate_title) or self.ctx_expanded or not q,
+                                     label="AI 翻译" if translate_title else "")
+                ctx.toggled.connect(lambda on, c=ctx, r=res, w=q: self._ctx_toggled(c, on, w, r))
+                ctx.senseMatched.connect(self._sense_matched)
+                ctx.resized.connect(self._fit_timer.start)
+            current = res.entry["w"] if res and res.entry else q
+            if translate_title:
+                between = ctx if ctx is not None else view.note(
+                    "整句翻译需要 AI。" + (self._ai_hint() or ""))
+                view.add_sentence_words(sentence, self._sentence_words, current, full=True, between=between)
+            else:
+                view.add_sentence_words(sentence, self._sentence_words, current)
+                if ctx is not None:
+                    view.add(ctx)
+            view.add_hr()
+        explain = None
+        if res and res.entry:
+            if res.weak and ai_ready:
+                explain = view.add(ExplainSection(self.theme, q))
+                view.add_hr()
+            view.show_entry(res, clear=False)
+        elif q:
+            view.show_not_found(title, res.suggestions if res else [], "" if ai_ready else self._ai_hint(),
+                                clear=False)
+            if ai_ready:
+                view.add_hr()
+                explain = view.add(ExplainSection(self.theme, title))
+        if explain is not None:
+            explain.resized.connect(self._fit_timer.start)
+        # 写入历史（后退、换主题时的重绘不算一次查询）
+        self._current_not_found = ""
+        if push and q:
+            if res and res.entry:
+                e = res.entry
+                brief = next((f"{p} {t}" for p, _, t in e.get("zh", []) if t), "")
+                if not brief:
+                    brief = next((s["en"] for _, g in e.get("groups", []) for s in g), "")
+                self._record(e["w"], brief[:60], sentence)
+            else:
+                self._current_not_found = title
+                self._record(title, "词库未收录", sentence)
+        self.popup.end(t0, f"ECDICT · Wiktionary · OEWN · Tatoeba   查词 {res.ms if res else 0:.1f} ms · 渲染 {{render}} ms"
+                       + ("" if ai_ready else " · 离线"))
+        # 界面先出来，再发 AI 请求
+        if explain is not None:
+            self._start_explain(explain, title, sentence)
+        if ctx is not None and ctx.expanded:
+            self._start_context(ctx, q, res.entry if res else None)
+
+    def _ctx_toggled(self, ctx: ContextSection, on: bool, word: str, res):
+        if word:      # 只有生词的句子页始终展开，不改变记住的偏好
+            self.ctx_expanded = on
+            self.settings.setValue("context_expanded", on)
+        if on and not ctx.body.text() and ctx not in self._jobs.values():
+            self._start_context(ctx, word, res.entry if res else None)
+
+    def _sense_matched(self, code: str):
+        if self.popup.view.highlight_sense(code):
+            self._fit_timer.start()
+
+    def _hotkey_translate(self, text: str):
+        if text.strip():
+            self.translate_text(text)
+        else:
+            self.tray.showMessage("实时词典", "没有取到选中的文字。先选中一段英文，再按 Ctrl+Alt+T。")
+
+    def _copy_fallback(self, kind: str = "dbl"):
+        """不支持 UI Automation 的程序：模拟一次复制取词，读完立即恢复原剪贴板。
+        kind="dbl" 来自双击（只在 PDF 阅读器里），"tr" 来自 Ctrl+Alt+T（白名单程序）。"""
+        if self._suppress_clip or (kind == "dbl" and not self.dblclick):
+            return
+        cb = self.app.clipboard()
+        saved = QMimeData()
+        md = cb.mimeData()
+        if md is not None:
+            for fmt in md.formats():
+                saved.setData(fmt, md.data(fmt))
+        self._suppress_clip = True
+        seq0 = SelectionWatcher.clipboard_seq()
+        SelectionWatcher.send_ctrl_c()
+        state = {"tries": 0}
+
+        def poll():
+            state["tries"] += 1
+            if SelectionWatcher.clipboard_seq() != seq0:
+                text = cb.text()
+                cb.setMimeData(saved)              # 恢复用户原来的剪贴板
+                QTimer.singleShot(400, self._end_suppress)
+                if text.strip():
+                    if kind == "tr":
+                        self.translate_text(text)
+                    else:
+                        self._handle_text(tf.normalize(text))
+            elif state["tries"] < 25:              # 最多等 0.5 秒
+                QTimer.singleShot(20, poll)
+            else:
+                self._end_suppress()
+                if kind == "tr":
+                    self._hotkey_translate("")
+        QTimer.singleShot(20, poll)
+
+    def _end_suppress(self):
+        self._suppress_clip = False
+
+    def _handle_clipboard(self):
+        if not self.listening or self._suppress_clip:
+            return
+        md = self.app.clipboard().mimeData()
+        if md is None or not md.hasText():
+            return
+        text = tf.normalize(md.text())
+        if text == self._last_clip:
+            return
+        self._last_clip = text
+        self._handle_text(text)
+
+    def _handle_selection(self, raw: str):
+        """双击取到的选中文字（不经过剪贴板）。"""
+        if self.dblclick:
+            self._handle_text(tf.normalize(raw))
+
+    def _handle_text(self, text: str):
+        text = self.seg.fix(text)
+        if tf.should_ignore(text):
+            return
+        prep = tf.prepare(text)
+        text = prep.text
+        if len(text.split()) <= 4:
+            # 网址、路径、代码、密钥等不是要查的词，直接忽略（不弹窗）
+            if tf.looks_like_code(text) or not tf.is_wordlike(text):
+                return
+            self._sentence, self._sentence_words = "", []
+            self.show_query(text)
+        else:
+            self._show_sentence(text)
+
+    def _show_sentence(self, text: str):
+        """句子：挑出句中较生僻的词，显示最生僻那个的词条；AI 开启时附语境区。"""
+        words = self._rare_words(text, ranked=True)
+        if not words and not self._ai_ready():
+            return      # 离线且没有生词：不打扰
+        self._sentence = text
+        self._sentence_words = [w for _, i, w in sorted(words, key=lambda x: x[1])]
+        first = words[0][2] if words else ""
+        self.show_query(first, push=bool(first), sentence=text)
+
+    def _rare_words(self, text: str, ranked: bool = False):
+        """句中较生僻的词（COCA 5000 名以后），最多 MAX_SENTENCE_WORDS 个。
+        ranked=True 时返回 [(rank, 位置, 词)] 按生僻程度排序，否则按句中顺序返回词列表。"""
+        cands = []
+        seen = set()
+        for i, tok in enumerate(tf.sentence_tokens(text)):
+            low = tok.lower()
+            if low in seen or low in STOPWORDS or len(low) < 3:
+                continue
+            seen.add(low)
+            if tok[0].isupper() and not tok.isupper():
+                continue                      # 首字母大写多半是人名、产品名（Claude、Python）
+            r = self.dict.lookup(tok)
+            if r.entry is None:
+                rank = 10_000_000
+            else:
+                e = r.entry
+                rank = e.get("frq") or e.get("bnc") or 10_000_000
+            if rank > RARE_RANK:
+                cands.append((rank, i, r.entry["w"] if r.entry else tok))
+        top = sorted(cands, key=lambda x: (-x[0], x[1]))[:MAX_SENTENCE_WORDS]
+        if ranked:
+            return top
+        return [w for _, _, w in sorted(top, key=lambda x: x[1])]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="实时词典")
+    ap.add_argument("--db", default=DEFAULT_DB, help="词库文件路径")
+    args = ap.parse_args()
+
+    app = QApplication(sys.argv)
+    app.setQuitOnLastWindowClosed(False)
+    app.setApplicationName("LiveDict")
+    app.setFont(QFont(SANS_LIST))
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+
+    if not os.path.exists(args.db):
+        msg = f"找不到词库 {args.db}。\n源码运行时请先执行 python tools/build_dict.py。"
+        print(msg, file=sys.stderr)
+        from PySide6.QtWidgets import QMessageBox
+        QMessageBox.critical(None, "实时词典", msg)       # 打包后没有命令行，用对话框提示
+        return 1
+    # 只允许运行一个实例，避免快捷键冲突和重复监听
+    from PySide6.QtCore import QLockFile
+    lock = QLockFile(os.path.join(os.environ.get("TEMP", ROOT), "livedict.lock"))
+    if not lock.tryLock(100):
+        return 0
+    _ld = LiveDict(app, args.db)  # noqa: F841
+    selftest = os.environ.get("LIVEDICT_SELFTEST")
+    if selftest:
+        # 自检（用于验证打包结果）：查一个词、渲染、写出结果后退出
+        def run_selftest():
+            import time
+            _ld.dict.wait_ready(5)
+            for _ in range(30):
+                if _ld.selection.uia_ok is not None:
+                    break
+                time.sleep(0.1)
+            _ld.show_query("paradigms", push=False)
+            e = _ld.dict.lookup("paradigms").entry
+            with open(selftest, "w", encoding="utf-8") as f:
+                f.write(f"word={e and e['w']}\nfooter={_ld.popup.footer.text()}\n"
+                        f"suggest={_ld.dict.lookup('recieve').suggestions[:3]}\n"
+                        f"tts={_ld.speaker.available}\nhotkey={_ld.hotkey.ok}\n"
+                        f"uia={_ld.selection.uia_ok}\nauto_hide={_ld.popup.auto_hide}\n")
+            app.quit()
+        QTimer.singleShot(500, run_selftest)
+    return app.exec()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

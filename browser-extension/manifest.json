@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "实时词典 LiveDict",
+  "version": "1.0",
+  "description": "右键菜单：用本机的实时词典翻译选中的英文（只发给本机 127.0.0.1 上运行的词典程序）",
+  "permissions": ["contextMenus"],
+  "host_permissions": ["http://127.0.0.1:52187/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "实时词典" },
+  "icons": { "16": "icon16.png", "48": "icon48.png", "128": "icon128.png" }
+}

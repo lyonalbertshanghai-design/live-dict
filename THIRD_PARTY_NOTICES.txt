@@ -1,0 +1,29 @@
+实时词典 LiveDict —— 第三方数据与软件说明
+
+本程序的离线词库 data/dict.db 由以下开源数据合并、裁剪而成（已修改，非原样）：
+
+1. ECDICT
+   https://github.com/skywind3000/ECDICT
+   许可证：MIT License，Copyright (c) skywind3000
+
+2. Wiktionary（英文维基词典），经 kaikki.org（wiktextract）提取
+   https://en.wiktionary.org/  https://kaikki.org/
+   许可证：Creative Commons Attribution-ShareAlike 4.0（CC BY-SA 4.0）及 GFDL
+   按 CC BY-SA 4.0 的要求：词库中来自 Wiktionary 的部分同样以 CC BY-SA 4.0 提供。
+
+3. Open English WordNet 2025
+   https://github.com/globalwordnet/english-wordnet
+   许可证：Creative Commons Attribution 4.0（CC BY 4.0）；源自 Princeton WordNet，遵循 WordNet License。
+   致谢 Princeton WordNet 与 Open English WordNet 团队。
+
+4. Tatoeba 英汉句对，经 manythings.org 整理
+   https://tatoeba.org/  https://www.manythings.org/anki/
+   许可证：Creative Commons Attribution 2.0 France（CC BY 2.0 FR）
+
+软件：
+- Qt / PySide6：LGPL v3（以动态链接方式使用，Qt 库文件位于 _internal 目录，可自行替换）
+- anthropic Python SDK：MIT License
+- RapidFuzz：MIT License
+- Python：PSF License
+
+可选的 AI 功能调用 Anthropic API（claude-haiku-5-5），需要用户自行设置环境变量 ANTHROPIC_API_KEY。

@@ -1,0 +1,26 @@
+# Dictionary data: downloaded / generated locally (see README), too large for git
+data/
+
+# Build output
+build/
+dist/
+*.spec
+assets/icon.ico
+
+# Browser extension token (generated per machine at startup)
+browser-extension/token.txt
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local Claude Code settings
+.claude/
