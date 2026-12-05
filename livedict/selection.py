@@ -15,6 +15,8 @@ from ctypes import wintypes
 from PySide6.QtCore import QObject, Signal
 
 WH_MOUSE_LL = 14
+WM_TIMER = 0x0113
+REHOOK_MS = 10 * 60 * 1000     # Windows 会悄悄移除响应太慢的低级钩子（负载高、睡眠唤醒后），定期重装
 WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0201, 0x0202
 UIA_TextPatternId = 10014
 
@@ -36,6 +38,9 @@ user32.CallNextHookEx.restype = LRESULT
 user32.GetForegroundWindow.restype = wintypes.HWND
 user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
 user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
+user32.SetTimer.restype = ctypes.c_size_t
+user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
 
 
 def foreground_pid() -> int:
@@ -106,6 +111,7 @@ class SelectionWatcher(QObject):
         self._pending_triple = False
         self._jobs: queue.Queue = queue.Queue()
         self._hook_tid = 0
+        self.rehooks = 0                    # 钩子重装次数（测试用）
         self.uia_ok: bool | None = None     # None = 还在初始化
         self.copy_fallback = True           # PDF 阅读器里退回模拟复制
         self._proc = HOOKPROC(self._hook)   # 必须保持引用，否则回调会被回收
@@ -118,9 +124,13 @@ class SelectionWatcher(QObject):
         hook = user32.SetWindowsHookExW(WH_MOUSE_LL, self._proc, None, 0)
         if not hook:
             return
+        user32.SetTimer(None, 0, REHOOK_MS, None)       # 线程计时器：WM_TIMER 进本线程的消息队列
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            pass
+            if msg.message == WM_TIMER:
+                user32.UnhookWindowsHookEx(hook)
+                hook = user32.SetWindowsHookExW(WH_MOUSE_LL, self._proc, None, 0) or hook
+                self.rehooks += 1
         user32.UnhookWindowsHookEx(hook)
 
     def _near(self, t, x, y, ref):

@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import os
 import re
 import signal
 import sys
 import threading
+import time
+import traceback
 from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QProcess, QSettings, QTimer
@@ -239,6 +242,9 @@ class LiveDict:
             return
         set_ui(system_ui() if pref == "auto" else pref)
         self.tray.showMessage(tr("实时词典"), tr("界面语言已切换，正在重启…"))
+        if os.environ.get("LIVEDICT_SUPERVISED"):
+            QTimer.singleShot(300, lambda: self.app.exit(3))     # 看门狗收到 3 会立刻重启
+            return
         if getattr(sys, "frozen", False):
             args = sys.argv[1:]
         else:
@@ -630,7 +636,33 @@ class LiveDict:
         return [w for _, _, w in sorted(top, key=lambda x: x[1])]
 
 
+_log_file = None
+
+
+def setup_logging() -> None:
+    """错误和崩溃写进 %APPDATA%\\LiveDict\\livedict.log（pythonw 没有控制台，否则错误无处可看）。"""
+    global _log_file
+    path = os.path.join(default_dir(), "livedict.log")
+    try:
+        if os.path.exists(path) and os.path.getsize(path) > 1_000_000:     # 只保留最近的一份
+            os.replace(path, path + ".1")
+        _log_file = open(path, "a", encoding="utf-8", buffering=1)
+    except OSError:
+        return
+    _log_file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [dictionary {os.getpid()}] started\n")
+    faulthandler.enable(file=_log_file, all_threads=True)     # 原生崩溃（访问违例等）也留下 Python 调用栈
+
+    def hook(t, v, tb):
+        _log_file.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [dictionary {os.getpid()}] uncaught exception:\n")
+        traceback.print_exception(t, v, tb, file=_log_file)
+    sys.excepthook = hook
+    threading.excepthook = lambda a: hook(a.exc_type, a.exc_value, a.exc_traceback)
+    if sys.stderr is None:            # pythonw：把其余输出也收进日志
+        sys.stderr = _log_file
+
+
 def main() -> int:
+    setup_logging()
     ap = argparse.ArgumentParser(description="LiveDict")
     ap.add_argument("--db", default=DEFAULT_DB, help="path to the dictionary database")
     ap.add_argument("--restarted", action="store_true", help=argparse.SUPPRESS)

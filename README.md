@@ -81,7 +81,11 @@ python tools/build_dict.py        # one time: builds data/dict.db (~275 MB, 1–
 pythonw run.pyw                   # start (no console window); a tray icon appears
 ```
 
-After building, `data/raw/` can be deleted. Quit from the tray icon's menu → *退出*.
+After building, `data/raw/` can be deleted. Quit from the tray icon's menu → *退出* (*Quit*).
+
+`run.pyw` starts a small watchdog that runs the dictionary and restarts it automatically if it ever exits
+unexpectedly (it gives up after 5 crashes in 10 minutes). Quitting from the tray really quits.
+Errors and crash tracebacks are written to `%APPDATA%\LiveDict\livedict.log`.
 To start with Windows: tray menu → *开机自启* (writes `HKCU\...\Run\LiveDict`; uncheck to remove).
 
 ### Browser extension (optional, for right-click translation)
@@ -130,7 +134,8 @@ python tests/live_api_check.py               # real API call - costs a fraction 
 
 ## Project layout
 
-- `livedict/app.py` — entry point, tray menu, wiring
+- `run.pyw`, `livedict/supervisor.py` — watchdog that keeps the dictionary running
+- `livedict/app.py` — entry point, tray menu, wiring, error log
 - `livedict/selection.py` — double-click / drag-select detection, UI Automation reading, copy fallback
 - `livedict/selbutton.py` — the floating **译** button
 - `livedict/popup.py`, `livedict/entryview.py`, `livedict/aiview.py`, `livedict/theme.py` — the pop-up window
@@ -165,5 +170,6 @@ Windows 上的离线英语词典（中文用户看中英对照），翻译功能
 - **离线词典**：收录约 9.4 万常用词（总计 77.8 万条），每条有英美音标和真人发音、中英对照的义项、例句、词形变化、短语、同义词和反义词、考试标签和词频；支持词形还原、拼写建议和搜索补全。
 - **取词方式**：双击单词；划选或三击句子后点“译”；选中后按 Ctrl+Alt+T；或在 Edge/Chrome 里右键选择“用实时词典翻译”（需要安装 `browser-extension` 扩展）。
 - **AI 是可选的**：整句翻译、语境义项匹配、生词解释这三项需要联网，用的是**你自己的** Anthropic API 密钥（环境变量 `ANTHROPIC_API_KEY`，本项目不附带任何密钥）。费用很低，翻译一段话约 0.0003–0.0005 美元，1 美元能翻译几千次；同样的内容会缓存在本地，不会重复收费。在托盘菜单里关闭 AI 就完全离线、免费。
+- **一直可用**：`run.pyw` 会启动一个看门狗，词典意外退出时自动重启；托盘里选“退出”才真正退出。错误记录在 `%APPDATA%\LiveDict\livedict.log`。
 - **安装**：见上面的 *Install*。依次运行 `download_data.py`（下载约 615 MB 原始数据）、`build_dict.py`（生成约 275 MB 的词库），最后运行 `pythonw run.pyw`。
 - **注意**：Windows 11 开启“智能应用控制”后，会拦截未签名的 `LiveDict.exe`，所以推荐从源码运行。
