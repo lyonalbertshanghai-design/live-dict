@@ -34,6 +34,8 @@ Images are rendered by <code>tools/make_demo.py</code>; the AI text is real mode
   Shows the original text, the translation, and the rare words in it.
 - **In-context meaning (optional, uses AI)** — for a word inside a sentence, AI picks the matching dictionary sense and highlights it.
 - **Terms the dictionary doesn't know** (*kubernetes*, *LoRA*) and words in other languages are explained by AI, clearly labelled.
+- **Paper abbreviations** (*SR*, *SPL*, *VLM*, *HM3D*): double-clicking an all-caps abbreviation always gets an AI explanation that uses
+  the surrounding paragraph and the document title, so *SR* in a navigation paper comes out as *Success Rate*, not *senior*.
 - Handles pages whose text has no real spaces (papers converted from PDF): `spanning1,156tasks` → `spanning 1,156 tasks`.
 - **Multilingual** — choose what to translate into (tray → *Translate into*: Chinese, English, Japanese, Korean, Spanish,
   French, German, Portuguese, Russian, Arabic, Hindi, … 20 languages). Text in *any* language can be translated or explained by AI.
@@ -65,6 +67,7 @@ Turn AI off from the tray menu (*启用 AI（联网）*) to stay completely offl
 
 **What is sent where**
 - To Anthropic (only when AI is on): the selected word/sentence (up to 1,200 characters) and, for in-context meaning, the dictionary senses of that word.
+  When explaining a term you double-clicked, also up to ~1,000 characters of the paragraph around it and the window title (usually the paper's title).
   Selections that look like API keys, passwords or tokens are never sent.
 - To upload.wikimedia.org (only when AI is on, i.e. not in offline mode): requests for pronunciation recordings of words you play.
 - The browser extension only talks to the dictionary on `127.0.0.1`, using a random token that web pages cannot read.
@@ -169,6 +172,7 @@ Windows 上的离线英语词典（中文用户看中英对照），翻译功能
 - **多语言**：托盘菜单“翻译成”可选 20 种语言（中文、英语、日语、韩语、西班牙语、法语、德语、俄语、阿拉伯语等）；任何语言的文字都能用 AI 翻译或解释。界面有中文和英文两种，默认跟随系统语言。
 - **离线词典**：收录约 9.4 万常用词（总计 77.8 万条），每条有英美音标和真人发音、中英对照的义项、例句、词形变化、短语、同义词和反义词、考试标签和词频；支持词形还原、拼写建议和搜索补全。
 - **取词方式**：双击单词；划选或三击句子后点“译”；选中后按 Ctrl+Alt+T；或在 Edge/Chrome 里右键选择“用实时词典翻译”（需要安装 `browser-extension` 扩展）。
+- **论文缩写**：双击 SR、SPL、VLM 这类全大写缩写时，AI 会结合所在段落和文档标题解释它在这篇论文里的意思（会把这段上下文和窗口标题一起发给 AI）。
 - **AI 是可选的**：整句翻译、语境义项匹配、生词解释这三项需要联网，用的是**你自己的** Anthropic API 密钥（环境变量 `ANTHROPIC_API_KEY`，本项目不附带任何密钥）。费用很低，翻译一段话约 0.0003–0.0005 美元，1 美元能翻译几千次；同样的内容会缓存在本地，不会重复收费。在托盘菜单里关闭 AI 就完全离线、免费。
 - **一直可用**：`run.pyw` 会启动一个看门狗，词典意外退出时自动重启；托盘里选“退出”才真正退出。错误记录在 `%APPDATA%\LiveDict\livedict.log`。
 - **安装**：见上面的 *Install*。依次运行 `download_data.py`（下载约 615 MB 原始数据）、`build_dict.py`（生成约 275 MB 的词库），最后运行 `pythonw run.pyw`。

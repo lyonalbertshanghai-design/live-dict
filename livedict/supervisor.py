@@ -3,8 +3,9 @@ exits unexpectedly. Started by run.pyw (and therefore by autostart).
 
 - Exit code 0 means the user chose Quit (or another instance is already running): stop.
 - Exit code 3 means "restart me now" (e.g. after switching the interface language).
-- Anything else is a crash: restart after a short, growing delay; give up after 5 crashes in 10 minutes
+- Anything else is a crash: restart after a short, growing delay; give up after 8 crashes in 10 minutes
   so a broken install doesn't spin forever.
+- Startup errors that happen before the dictionary's own log is set up are logged by run.pyw.
 Uses only the standard library, so it costs a few MB of memory.
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ import time
 
 EXIT_QUIT = 0
 EXIT_RESTART = 3
-MAX_CRASHES, CRASH_WINDOW = 5, 600
+MAX_CRASHES, CRASH_WINDOW = 8, 600     # 8 次 ≈ 3 分钟内重试完（间隔 2、4、8… 最多 60 秒）
 
 
 def log_path() -> str:
@@ -74,6 +75,6 @@ def run(cmd: list[str] | None = None, mutex_name: str = "Local\\LiveDictSupervis
             if len(crashes) >= MAX_CRASHES:
                 log("too many crashes - giving up; see the traceback above")
                 return 1
-            time.sleep(min(30, 2 ** len(crashes)))
+            time.sleep(min(60, 2 ** len(crashes)))
     finally:
         kernel32.CloseHandle(ctypes.c_void_p(handle))

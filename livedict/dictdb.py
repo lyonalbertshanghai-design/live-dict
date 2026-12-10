@@ -13,8 +13,6 @@ import time
 import zlib
 from dataclasses import dataclass, field
 
-from rapidfuzz import process
-from rapidfuzz.distance import OSA  # 编辑距离，相邻字母颠倒（recieve）算一处错误
 
 _TRIM = re.compile(r"^[\W_]+|[\W_]+$", re.UNICODE)
 
@@ -177,6 +175,12 @@ class Dictionary:
             pool += self._by_len.get(L, [])
         choices = {i: self._keys[i] for i in pool}
         maxd = 1 if len(k) <= 4 else 2
+        try:
+            # 延迟导入（未签名组件，开机时可能被智能应用控制暂时拦截）；拿不到就不给拼写建议
+            from rapidfuzz import process
+            from rapidfuzz.distance import OSA  # 编辑距离，相邻字母颠倒（recieve）算一处错误
+        except (ImportError, OSError):
+            return []
         hits = process.extract(k, choices, scorer=OSA.distance,
                                score_cutoff=maxd, limit=50)
         hits.sort(key=lambda h: (h[1], self._ranks[h[2]]))

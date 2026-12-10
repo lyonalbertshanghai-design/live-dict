@@ -190,6 +190,9 @@ EN = {
         "ANTHROPIC_API_KEY is not set, so AI is unavailable. Offline lookup still works.",
     "模型拒绝回答这段内容。": "The model declined to answer this.",
     "输出过长，已截断。": "Output was too long and was cut off.",
+    "AI 组件暂时无法加载（可能被 Windows 智能应用控制拦截），稍后会自动重试。离线词典不受影响。":
+        "The AI component could not be loaded right now (Windows Smart App Control may be blocking it); "
+        "it will be retried automatically. Offline lookup still works.",
     # ---- pronunciation ----
     "这个词没有英式录音，本机也没有英式语音，已用美式语音朗读。":
         "No UK recording for this word and no UK voice on this PC; used the US voice.",

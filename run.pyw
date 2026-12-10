@@ -5,7 +5,14 @@ import sys
 
 if "--child" in sys.argv:
     sys.argv.remove("--child")
-    from livedict.app import main
+    try:
+        from livedict.app import main
+    except BaseException:
+        # 导入阶段就失败（例如开机时某个组件被系统拦截）：词典自己的日志还没建立，这里写进同一个日志文件
+        import traceback
+        from livedict.supervisor import log
+        log("dictionary failed to start:\n" + traceback.format_exc())
+        raise
     sys.exit(main())
 else:
     from livedict.supervisor import run

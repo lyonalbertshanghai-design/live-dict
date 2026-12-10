@@ -9,6 +9,7 @@ from __future__ import annotations
 import ctypes
 import os
 import queue
+import re
 import threading
 from ctypes import wintypes
 
@@ -41,6 +42,23 @@ user32.PostThreadMessageW.argtypes = [wintypes.DWORD, wintypes.UINT, wintypes.WP
 user32.SetTimer.argtypes = [wintypes.HWND, ctypes.c_size_t, wintypes.UINT, ctypes.c_void_p]
 user32.SetTimer.restype = ctypes.c_size_t
 user32.UnhookWindowsHookEx.argtypes = [wintypes.HHOOK]
+
+
+user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+_TITLE_TAIL = re.compile(r"\s*[-\u2013\u2014]\s*(Microsoft\u200b?\s*Edge|Google Chrome|Brave|Opera|Vivaldi|Mozilla Firefox|"
+                         r"WPS Office|WPS PDF|Adobe Acrobat.*|SumatraPDF|Foxit.*|Zotero)\s*$", re.I)
+_TITLE_PROFILE = re.compile(r"\s*-\s*(个人|工作|Personal|Work|Profile \d+)\s*$")
+_TITLE_TABS = re.compile(r"\s*(和另外\s*\d+\s*个页面|and \d+ more pages?)\s*$", re.I)
+
+
+def foreground_title() -> str:
+    """前台窗口标题（去掉浏览器名、配置文件名、“和另外 N 个页面”），一般就是论文或网页的标题。"""
+    buf = ctypes.create_unicode_buffer(512)
+    user32.GetWindowTextW(user32.GetForegroundWindow(), buf, 512)
+    t = buf.value.strip()
+    for rx in (_TITLE_TAIL, _TITLE_PROFILE, _TITLE_TABS):
+        t = rx.sub("", t)
+    return t[:150]
 
 
 def foreground_pid() -> int:
@@ -89,7 +107,7 @@ def process_name(pid: int) -> str:
 class SelectionWatcher(QObject):
     """检测全局双击；双击后在后台线程读取选中文字，通过 selected 信号交给界面。
     UI Automation 取不到、且前台是已知 PDF 阅读器时，发出 needCopy，由界面线程模拟一次复制。"""
-    selected = Signal(str)          # 双击取到的文字
+    selected = Signal(str, str, str)   # 双击取到的文字、它所在的段落（读不到时为空）、窗口标题
     translateText = Signal(str)     # 快捷键翻译取到的文字（空字符串 = 没取到）
     needCopy = Signal(str)          # "dbl" / "tr"：需要界面线程模拟一次复制
     offerTranslate = Signal(str)    # 划选/三击后选中的文字（空字符串 = 读不到，点按钮时再模拟复制）
@@ -240,11 +258,12 @@ class SelectionWatcher(QObject):
                 except Exception:  # noqa: BLE001
                     pass
             try:
-                text = self._read_selection(uia, IUIAutomationTextPattern, point=(px, py))
+                text, para = self._read_selection(uia, IUIAutomationTextPattern, point=(px, py),
+                                                  with_context=True)
             except Exception:  # noqa: BLE001
                 text = ""
             if text and text.strip():
-                self.selected.emit(text.strip())
+                self.selected.emit(text.strip(), para, foreground_title())
             elif self.copy_fallback and pname in COPY_FALLBACK_APPS:
                 self.needCopy.emit("dbl")
 
@@ -317,10 +336,11 @@ class SelectionWatcher(QObject):
         return user32.GetClipboardSequenceNumber()
 
     @staticmethod
-    def _read_selection(uia, IText, limit: int = 600, point=None) -> str:
+    def _read_selection(uia, IText, limit: int = 600, point=None, with_context: bool = False):
         """依次从“焦点元素”和“鼠标下的元素”往上找带文本模式的元素，返回第一个非空选区。
         像 Claude 桌面版这类聊天程序，双击消息里的词后焦点仍留在输入框（输入框选区为空），
-        选中的文字在网页文档里，所以输入框选区为空时要继续往上找到文档根节点，并从鼠标位置再找一遍。"""
+        选中的文字在网页文档里，所以输入框选区为空时要继续往上找到文档根节点，并从鼠标位置再找一遍。
+        with_context=True 时返回 (选中文字, 所在段落)，段落用于让 AI 判断缩写在这篇文章里的意思。"""
         starts = [lambda: uia.GetFocusedElement()]
         if point is not None:
             from comtypes.gen.UIAutomationClient import tagPOINT
@@ -338,10 +358,20 @@ class SelectionWatcher(QObject):
                 if pat:
                     sel = pat.QueryInterface(IText).GetSelection()
                     if sel and sel.Length > 0:
-                        text = sel.GetElement(0).GetText(limit)
+                        rng = sel.GetElement(0)
+                        text = rng.GetText(limit)
                         if text and text.strip():
-                            return text
+                            if not with_context:
+                                return text
+                            para = ""
+                            try:
+                                c = rng.Clone()
+                                c.ExpandToEnclosingUnit(4)           # TextUnit_Paragraph
+                                para = c.GetText(2000) or ""
+                            except Exception:  # noqa: BLE001
+                                pass
+                            return text, para
                 if el.CurrentAutomationId == "RootWebArea" and el.CurrentControlType == 50030:
                     break                             # 已到网页文档根节点
                 el = walker.GetParentElement(el)
-        return ""
+        return ("", "") if with_context else ""

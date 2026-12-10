@@ -11,14 +11,23 @@ import os
 import threading
 import time
 
-import anthropic
 from PySide6.QtCore import QObject, QTimer, Signal
 
 from .cache import AICache
 from .i18n import english_name, tr
 
 MODEL = "claude-haiku-5-5"
-PROMPT_VERSION = "4"
+
+
+def _sdk():
+    """延迟导入 Anthropic SDK。开机刚登录时 Windows 智能应用控制可能暂时拦截它依赖的未签名组件（jiter），
+    放在用到 AI 时才导入，词典本体就不会因此启动失败；导入失败的模块不会被缓存，下次用 AI 时会重试。"""
+    import anthropic
+    return anthropic
+
+
+SDK_BLOCKED = "AI 组件暂时无法加载（可能被 Windows 智能应用控制拦截），稍后会自动重试。离线词典不受影响。"
+PROMPT_VERSION = "5"
 
 # 提示词用英文写，输出用固定的英文标签（SENSE / NAME / WHAT / FIELD / EXAMPLE），内容用目标语言；
 # 界面再把标签翻成当前界面语言显示。目标语言放在用户消息里，所以不同语言的缓存互不混淆。
@@ -39,6 +48,7 @@ FIELD: the main field or situation where it is used
 EXAMPLE: one short, concrete example
 
 If it is an ordinary word, WHAT gives its common meaning. If you cannot determine the meaning, say so in WHAT instead of guessing.
+Terms are often abbreviations or jargon from academic papers and technical documents (for example a metric in a results table). Use the context and the document title, when given, to choose the meaning used in that field, and put the full form in NAME. If the context does not settle it, give the most likely meaning for that field and mention the main alternative in WHAT.
 This is a dictionary: explain vulgar, offensive or sensitive words factually and objectively, as a dictionary would."""
 
 
@@ -49,6 +59,12 @@ class AISignals(QObject):
 
 
 def friendly_error(e: Exception) -> str:
+    if isinstance(e, (ImportError, OSError)):
+        return tr(SDK_BLOCKED)
+    try:
+        anthropic = _sdk()
+    except Exception:  # noqa: BLE001
+        return tr(SDK_BLOCKED)
     # 从具体到宽泛；不包含任何密钥信息
     if isinstance(e, anthropic.AuthenticationError):
         return tr("API 密钥无效（401），请检查环境变量 ANTHROPIC_API_KEY。")
@@ -82,7 +98,7 @@ class AIClient:
         self._lock = threading.Lock()
         self._next = 0
         self._live: set[int] = set()
-        self._client: anthropic.Anthropic | None = None
+        self._client = None
         self._mock = bool(os.environ.get("LIVEDICT_AI_MOCK"))
         self.usage: dict[int, tuple[int, int]] = {}      # job_id → (输入 token, 输出 token)，供测试和统计
 
@@ -94,12 +110,12 @@ class AIClient:
     def _alive(self, job: int) -> bool:
         return job in self._live
 
-    def _get_client(self) -> anthropic.Anthropic | None:
+    def _get_client(self):
         key = os.environ.get("ANTHROPIC_API_KEY")
         if not key:
             return None
         if self._client is None:
-            self._client = anthropic.Anthropic(api_key=key, timeout=20.0, max_retries=1)
+            self._client = _sdk().Anthropic(api_key=key, timeout=20.0, max_retries=1)
         return self._client
 
     # ---------- 对外接口 ----------
@@ -108,9 +124,10 @@ class AIClient:
                 "Senses:\n" + ("\n".join(senses) if senses else "(none)"))
         return self._request("context", CONTEXT_SYSTEM, user)
 
-    def explain(self, term: str, sentence: str = "", target: str = "zh-Hans") -> int:
+    def explain(self, term: str, sentence: str = "", target: str = "zh-Hans", title: str = "") -> int:
         user = (f"Answer language: {english_name(target)}\nTerm: {term}"
-                + (f"\nSentence it appeared in: {sentence}" if sentence else ""))
+                + (f"\nContext where it appeared: {sentence}" if sentence else "")
+                + (f"\nDocument title: {title}" if title else ""))
         return self._request("explain", EXPLAIN_SYSTEM, user)
 
     def _request(self, kind: str, system: str, user: str) -> int:
@@ -134,7 +151,11 @@ class AIClient:
     # ---------- 真实 API ----------
     def _run_api(self, job, kind, system, user, key):
         sig = self.signals
-        client = self._get_client()
+        try:
+            client = self._get_client()
+        except Exception:  # noqa: BLE001 —— SDK 被拦截或损坏：只影响 AI
+            sig.failed.emit(job, tr(SDK_BLOCKED))
+            return
         if client is None:
             sig.failed.emit(job, tr("未设置环境变量 ANTHROPIC_API_KEY，AI 不可用。离线词典不受影响。"))
             return

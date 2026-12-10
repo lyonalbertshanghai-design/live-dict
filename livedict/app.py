@@ -31,13 +31,16 @@ from .llm import AIClient, has_key
 from .popup import Popup
 from .segment import Segmenter
 from .selbutton import SelButton
-from .selection import SelectionWatcher
+from .selection import SelectionWatcher, foreground_title
 from .theme import SANS_LIST, THEMES
 from .tts import Speaker
 
 DEBOUNCE_MS = 150
 TRANSLATE_MAX = 1200          # 右键翻译最多发送的字符数
 EXT_DIR_NAME = "browser-extension"
+# 全大写（可带数字）的 2–8 个字符：论文里的缩写（SR、SPL、VLM、HM3D、LLMs）——总是附 AI 解释
+ABBREV = re.compile(r"[A-Z0-9][A-Z0-9\-]{0,6}[A-Z0-9]s?")
+CTX_WINDOW = 500          # 发给 AI 的上下文：缩写前后各约 500 个字符
 RARE_RANK = 5000        # COCA 词频排名在此之后的词，算句中“生词”
 MAX_SENTENCE_WORDS = 6
 STOPWORDS = set("""a an the and or but if then else of to in on at by for with from as is are was were be been
@@ -117,6 +120,8 @@ class LiveDict:
         self.selection = SelectionWatcher()
         self.selection.enabled = self.dblclick
         self.selection.selected.connect(self._handle_selection)
+        self._ctx_para = ""                  # 最近一次双击所在的段落和窗口标题，用于解释缩写
+        self._ctx_title = ""
         self.selection.needCopy.connect(self._copy_fallback)
         self.selection.translateText.connect(self._hotkey_translate)
         # 划选/三击英文后鼠标旁出现“译”按钮
@@ -368,11 +373,27 @@ class LiveDict:
     def _ai_ready(self) -> bool:
         return self.ai_on and has_key()
 
+    def _term_context(self, term: str) -> tuple[str, str]:
+        """双击时读到的段落（截取缩写前后一段）和窗口标题；疑似密钥的内容不发。"""
+        para, title = self._ctx_para, self._ctx_title
+        i = para.find(term)
+        if i < 0:
+            para = ""
+        elif len(para) > 2 * CTX_WINDOW:
+            para = para[max(0, i - CTX_WINDOW): i + len(term) + CTX_WINDOW]
+        para = " ".join(para.split())
+        if para and tf.is_sensitive(para):
+            para = ""
+        if title and tf.is_sensitive(title):
+            title = ""
+        return para, title
+
     def _start_explain(self, sec: ExplainSection, term: str, sentence: str):
         if tf.is_sensitive(term) or (sentence and tf.is_sensitive(sentence)):
             sec.set_status(tr(SECRET_NOTE))
             return
-        self._jobs[self.ai.explain(term, sentence, self.target)] = sec
+        para, title = self._term_context(term)
+        self._jobs[self.ai.explain(term, sentence or para, self.target, title)] = sec
 
     def _start_context(self, sec: ContextSection, word: str, entry: dict | None):
         if tf.is_sensitive(sec.sentence):
@@ -434,6 +455,7 @@ class LiveDict:
         self.show_query("", push=push, sentence=text, translate_title=title)
 
     def _on_search(self, q: str):
+        self._ctx_para = self._ctx_title = ""          # 在词典里点的、搜的词没有原文上下文
         if q in self._tr_map:
             self.translate_text(self._tr_map[q])
             return
@@ -474,7 +496,9 @@ class LiveDict:
             view.add_hr()
         explain = None
         if res and res.entry:
-            if res.weak and ai_ready:
+            abbrev = (ABBREV.fullmatch(q) and sum(c.isupper() for c in q) >= 2
+                      and not (0 < (res.entry.get("frq") or 0) <= 3000))      # OK、US、TV 这类常用词不用 AI
+            if (res.weak or abbrev) and ai_ready:
                 explain = view.add(ExplainSection(self.theme, q))
                 view.add_hr()
             view.show_entry(res, clear=False)
@@ -549,6 +573,7 @@ class LiveDict:
                     if kind == "tr":
                         self.translate_text(text)
                     else:
+                        self._ctx_para, self._ctx_title = "", foreground_title()   # PDF：读不到段落，用文档标题
                         self._handle_text(tf.normalize(text))
             elif state["tries"] < 25:              # 最多等 0.5 秒
                 QTimer.singleShot(20, poll)
@@ -573,9 +598,10 @@ class LiveDict:
         self._last_clip = text
         self._handle_text(text)
 
-    def _handle_selection(self, raw: str):
-        """双击取到的选中文字（不经过剪贴板）。"""
+    def _handle_selection(self, raw: str, para: str = "", title: str = ""):
+        """双击取到的选中文字（不经过剪贴板），以及它所在的段落和窗口标题。"""
         if self.dblclick:
+            self._ctx_para, self._ctx_title = para, title
             self._handle_text(tf.normalize(raw))
 
     def _handle_text(self, text: str):
