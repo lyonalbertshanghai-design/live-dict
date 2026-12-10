@@ -81,14 +81,19 @@ cd live-dict
 pip install -r requirements.txt
 python tools/download_data.py     # one time: downloads ~615 MB of dictionary sources into data/raw/
 python tools/build_dict.py        # one time: builds data/dict.db (~275 MB, 1–2 minutes)
+python tools/make_shortcuts.py    # optional: 'LiveDict' shortcuts on the desktop and in the Start menu
 pythonw run.pyw                   # start (no console window); a tray icon appears
 ```
 
 After building, `data/raw/` can be deleted. Quit from the tray icon's menu → *退出* (*Quit*).
 
+**Opening it:** click the *LiveDict* shortcut (desktop or Start menu: press Win, type LiveDict). If it is already
+running, the shortcut just brings up the dictionary window; if not, it starts it and shows the window.
+
 `run.pyw` starts a small watchdog that runs the dictionary and restarts it automatically if it ever exits
 unexpectedly (it gives up after 5 crashes in 10 minutes). Quitting from the tray really quits.
-Errors and crash tracebacks are written to `%APPDATA%\LiveDict\livedict.log`.
+When started from a terminal or editor, the watchdog first detaches from that program's job object, so closing
+the terminal does not take LiveDict down with it. Errors and crash tracebacks are written to `%APPDATA%\LiveDict\livedict.log`.
 To start with Windows: tray menu → *开机自启* (writes `HKCU\...\Run\LiveDict`; uncheck to remove).
 
 ### Browser extension (optional, for right-click translation)
@@ -149,6 +154,7 @@ python tests/live_api_check.py               # real API call - costs a fraction 
 - `livedict/tts.py` — recordings and system voice
 - `livedict/bridge.py`, `browser-extension/` — right-click translation from the browser (localhost only)
 - `tools/download_data.py`, `tools/build_dict.py`, `tools/package.py` — data download, dictionary build, packaging
+- `tools/make_shortcuts.py` — creates the desktop / Start menu shortcuts
 - `tools/make_demo.py` — renders the README images offscreen (`docs/`)
 
 ## Data sources and licenses
@@ -174,6 +180,7 @@ Windows 上的离线英语词典（中文用户看中英对照），翻译功能
 - **取词方式**：双击单词；划选或三击句子后点“译”；选中后按 Ctrl+Alt+T；或在 Edge/Chrome 里右键选择“用实时词典翻译”（需要安装 `browser-extension` 扩展）。
 - **论文缩写**：双击 SR、SPL、VLM 这类全大写缩写时，AI 会结合所在段落和文档标题解释它在这篇论文里的意思（会把这段上下文和窗口标题一起发给 AI）。
 - **AI 是可选的**：整句翻译、语境义项匹配、生词解释这三项需要联网，用的是**你自己的** Anthropic API 密钥（环境变量 `ANTHROPIC_API_KEY`，本项目不附带任何密钥）。费用很低，翻译一段话约 0.0003–0.0005 美元，1 美元能翻译几千次；同样的内容会缓存在本地，不会重复收费。在托盘菜单里关闭 AI 就完全离线、免费。
+- **怎么打开**：点桌面或开始菜单里的“LiveDict”（按 Win 键输入 LiveDict）。已经在运行时，点它只会弹出查词窗口。快捷方式用 `python tools/make_shortcuts.py` 创建。
 - **一直可用**：`run.pyw` 会启动一个看门狗，词典意外退出时自动重启；托盘里选“退出”才真正退出。错误记录在 `%APPDATA%\LiveDict\livedict.log`。
 - **安装**：见上面的 *Install*。依次运行 `download_data.py`（下载约 615 MB 原始数据）、`build_dict.py`（生成约 275 MB 的词库），最后运行 `pythonw run.pyw`。
 - **注意**：Windows 11 开启“智能应用控制”后，会拦截未签名的 `LiveDict.exe`，所以推荐从源码运行。

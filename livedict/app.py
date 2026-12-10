@@ -460,6 +460,11 @@ class LiveDict:
         self._sentence, self._sentence_words = text, self._rare_words(text) if kind == "en" else []
         self.show_query("", push=push, sentence=text, translate_title=title)
 
+    def show_window(self):
+        """弹出查词窗口（光标在搜索框）。"""
+        self.popup._fit()
+        self.popup.present(focus_search=True)
+
     def _on_search(self, q: str):
         self._ctx_para = self._ctx_title = ""          # 在词典里点的、搜的词没有原文上下文
         if q in self._tr_map:
@@ -698,6 +703,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="LiveDict")
     ap.add_argument("--db", default=DEFAULT_DB, help="path to the dictionary database")
     ap.add_argument("--restarted", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--show", action="store_true", help="show the dictionary window after starting")
     args = ap.parse_args()
 
     app = QApplication(sys.argv)
@@ -719,8 +725,26 @@ def main() -> int:
     from PySide6.QtCore import QLockFile
     lock = QLockFile(os.path.join(os.environ.get("TEMP", ROOT), "livedict.lock"))
     if not lock.tryLock(10000 if args.restarted else 100):    # 切换界面语言重启时，等旧进程退出
+        if args.show:                                           # 已经有一个在运行：让它显示窗口
+            from .supervisor import notify_show
+            notify_show()
         return 0
     _ld = LiveDict(app, args.db)  # noqa: F841
+    # 再次打开 LiveDict（快捷方式、开始菜单）时，已运行的这个实例收到请求，弹出查词窗口
+    from PySide6.QtNetwork import QLocalServer
+    QLocalServer.removeServer("LiveDict.show")
+    show_server = QLocalServer(app)
+    show_server.listen("LiveDict.show")
+
+    def on_show_request():
+        while show_server.hasPendingConnections():
+            conn = show_server.nextPendingConnection()
+            conn.disconnected.connect(conn.deleteLater)
+            conn.disconnectFromServer()
+        _ld.show_window()
+    show_server.newConnection.connect(on_show_request)
+    if args.show:
+        QTimer.singleShot(400, _ld.show_window)
     selftest = os.environ.get("LIVEDICT_SELFTEST")
     if selftest:
         # 自检（用于验证打包结果）：查一个词、渲染、写出结果后退出

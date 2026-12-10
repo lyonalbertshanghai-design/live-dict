@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 
+SHOW_PIPE = r"\\.\pipe\LiveDict.show"     # QLocalServer("LiveDict.show") in the dictionary
 EXIT_QUIT = 0
 EXIT_RESTART = 3
 MAX_CRASHES, CRASH_WINDOW = 8, 600     # 8 次 ≈ 3 分钟内重试完（间隔 2、4、8… 最多 60 秒）
@@ -43,11 +44,53 @@ def child_command() -> list[str]:
     return [sys.executable, run_pyw, "--child"]
 
 
-def run(cmd: list[str] | None = None, mutex_name: str = "Local\\LiveDictSupervisor") -> int:
+def in_job_object() -> bool:
+    """Is this process inside a Windows job object? Terminals, IDEs and tool shells often run their children
+    in one and kill the whole job when they close - which would silently take LiveDict down with them."""
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    result = ctypes.c_int(0)
+    if not kernel32.IsProcessInJob(ctypes.c_void_p(-1), None, ctypes.byref(result)):   # -1 = this process
+        return False
+    return bool(result.value)
+
+
+def detach_from_job(argv: list[str]) -> bool:
+    """Relaunch this script outside the current job object; True if the copy started (then this one exits)."""
+    if os.environ.get("LIVEDICT_DETACHED") or not in_job_object():
+        return False
+    CREATE_BREAKAWAY_FROM_JOB, DETACHED_PROCESS = 0x01000000, 0x00000008
+    try:
+        subprocess.Popen([sys.executable] + argv, env=dict(os.environ, LIVEDICT_DETACHED="1"),
+                         creationflags=CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS, close_fds=True)
+    except OSError as e:                          # the job does not allow breaking away: keep running here
+        log(f"cannot leave the job object ({e}); LiveDict will stop when its parent closes")
+        return False
+    return True
+
+
+def notify_show() -> bool:
+    """Ask the running dictionary to show its window (used when LiveDict is launched again)."""
+    try:
+        ctypes.windll.user32.AllowSetForegroundWindow(-1)   # ASFW_ANY: let the dictionary come to the front
+    except OSError:
+        pass
+    try:
+        with open(SHOW_PIPE, "wb", buffering=0) as f:
+            f.write(b"show\n")
+        return True
+    except OSError:
+        return False
+
+
+def run(cmd: list[str] | None = None, mutex_name: str = "Local\\LiveDictSupervisor", show: bool = False) -> int:
+    """show=True (launched from the shortcut): show the window once the dictionary is up, or right away if it
+    is already running."""
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
     handle = kernel32.CreateMutexW(None, False, mutex_name)
     if ctypes.get_last_error() == 183:            # ERROR_ALREADY_EXISTS: a supervisor is already running
+        if show:
+            notify_show()
         return 0
     cmd = cmd or child_command()
     env = dict(os.environ, LIVEDICT_SUPERVISED="1")
@@ -56,9 +99,15 @@ def run(cmd: list[str] | None = None, mutex_name: str = "Local\\LiveDictSupervis
     log("started")
     try:
         while True:
-            args = cmd + (["--restarted"] if restarted else [])
+            args = cmd + (["--restarted"] if restarted else []) + (["--show"] if show and not restarted else [])
             try:
-                code = subprocess.Popen(args, env=env).wait()
+                child = subprocess.Popen(args, env=env)
+                if show and not restarted:
+                    try:                                  # pass our foreground right on, so its window can come forward
+                        ctypes.windll.user32.AllowSetForegroundWindow(child.pid)
+                    except OSError:
+                        pass
+                code = child.wait()
             except OSError as e:
                 log(f"cannot start the dictionary: {e}")
                 return 1
