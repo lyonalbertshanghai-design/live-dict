@@ -232,40 +232,45 @@ class SelectionWatcher(QObject):
             kind, px, py = self._jobs.get()
             while not self._jobs.empty():             # 合并连续触发，以最后一次为准
                 kind, px, py = self._jobs.get_nowait()
-            if kind == "tr":
-                self._translate_job(uia, IUIAutomationTextPattern, me)
-                continue
-            if kind == "sel":
-                time.sleep(0.08)
-                try:
-                    self._offer_job(uia, IUIAutomationTextPattern, me, (px, py))
-                except Exception:  # noqa: BLE001
-                    if os.environ.get("LIVEDICT_DEBUG"):
-                        import traceback; traceback.print_exc()
-                continue
-            time.sleep(self._delay)                   # 等目标程序完成选中
-            pid = foreground_pid()
-            if pid == me:
-                continue                              # 在词典自己的窗口里双击，不处理
-            pname = process_name(pid)
-            # 浏览器内置 PDF 阅读器：未标记的 PDF（arXiv 论文大多如此）通过 UIA 拿到的文字和选区对不上，
-            # 会取到旁边的词，所以直接用模拟复制（浏览器不是终端，Ctrl+C 只是复制）
-            if self.copy_fallback and pname in BROWSERS:
-                try:
-                    if self._in_browser_pdf(uia):
-                        self.needCopy.emit("dbl")
-                        continue
-                except Exception:  # noqa: BLE001
-                    pass
             try:
-                text, para = self._read_selection(uia, IUIAutomationTextPattern, point=(px, py),
-                                                  with_context=True)
+                self._run_job(uia, IUIAutomationTextPattern, me, kind, px, py)
+            except Exception:  # noqa: BLE001 —— 任何一次出错都不能让这个线程退出（否则取词全部失效）
+                import traceback
+                traceback.print_exc()                 # pythonw 下写进 livedict.log
+
+    def _run_job(self, uia, IUIAutomationTextPattern, me, kind, px, py):
+        """处理一次触发：tr = 快捷键翻译，sel = 划选/三击后的“译”按钮，dbl = 双击取词。"""
+        import time
+        if kind == "tr":
+            self._translate_job(uia, IUIAutomationTextPattern, me)
+            return
+        if kind == "sel":
+            time.sleep(0.08)
+            self._offer_job(uia, IUIAutomationTextPattern, me, (px, py))
+            return
+        time.sleep(self._delay)                   # 等目标程序完成选中
+        pid = foreground_pid()
+        if pid == me:
+            return                                # 在词典自己的窗口里双击，不处理
+        pname = process_name(pid)
+        # 浏览器内置 PDF 阅读器：未标记的 PDF（arXiv 论文大多如此）通过 UIA 拿到的文字和选区对不上，
+        # 会取到旁边的词，所以直接用模拟复制（浏览器不是终端，Ctrl+C 只是复制）
+        if self.copy_fallback and pname in BROWSERS:
+            try:
+                if self._in_browser_pdf(uia):
+                    self.needCopy.emit("dbl")
+                    return
             except Exception:  # noqa: BLE001
-                text = ""
-            if text and text.strip():
-                self.selected.emit(text.strip(), para, foreground_title())
-            elif self.copy_fallback and pname in COPY_FALLBACK_APPS:
-                self.needCopy.emit("dbl")
+                pass
+        try:
+            text, para = self._read_selection(uia, IUIAutomationTextPattern, point=(px, py),
+                                              with_context=True)
+        except Exception:  # noqa: BLE001
+            text, para = "", ""
+        if text and text.strip():
+            self.selected.emit(text.strip(), para, foreground_title())
+        elif self.copy_fallback and pname in COPY_FALLBACK_APPS:
+            self.needCopy.emit("dbl")
 
     def _offer_job(self, uia, IText, me, point):
         """划选/三击结束：读到选中的文字就提供“译”按钮；PDF 阅读器读不到时也提供（点按钮再模拟复制）。"""

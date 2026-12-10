@@ -88,7 +88,13 @@ class Speaker(QObject):
         if path and self._cache:
             local = os.path.join(self._cache, re.sub(r"[^A-Za-z0-9._-]", "_", path.rsplit("/", 1)[-1]))
             if os.path.exists(local):
-                return self._play(local) or self._fallback(word, accent)
+                if self._play(local):
+                    return True
+                try:
+                    os.remove(local)                   # 损坏的缓存：删掉，下次重新下载
+                except OSError:
+                    pass
+                return self._fallback(word, accent)
             if online:
                 self._download(path, local, word, accent)
                 return True

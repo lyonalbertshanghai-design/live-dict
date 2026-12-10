@@ -59,7 +59,7 @@ class AISignals(QObject):
 
 
 def friendly_error(e: Exception) -> str:
-    if isinstance(e, (ImportError, OSError)):
+    if isinstance(e, ImportError):                 # 只有导入失败才是“组件被拦截”，网络错误不算
         return tr(SDK_BLOCKED)
     try:
         anthropic = _sdk()
@@ -87,8 +87,29 @@ def friendly_error(e: Exception) -> str:
     return tr("AI 出现未知错误：{name}", name=type(e).__name__)
 
 
+def _saved_key() -> str:
+    """用户/系统环境变量 ANTHROPIC_API_KEY 的当前值（注册表里保存的那份）。
+    用 setx 换了密钥后，已经在运行的程序（以及看门狗重启的进程）环境里还是旧值；从这里读才能立刻生效。"""
+    import winreg
+    for hive, path in ((winreg.HKEY_CURRENT_USER, "Environment"),
+                       (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
+        try:
+            with winreg.OpenKey(hive, path) as k:
+                v, _ = winreg.QueryValueEx(k, "ANTHROPIC_API_KEY")
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+        except OSError:
+            continue
+    return ""
+
+
+def api_key() -> str:
+    """只来自环境变量 ANTHROPIC_API_KEY：优先取已保存的最新值，其次本进程环境；不写入任何地方。"""
+    return _saved_key() or os.environ.get("ANTHROPIC_API_KEY", "").strip()
+
+
 def has_key() -> bool:
-    return bool(os.environ.get("ANTHROPIC_API_KEY")) or bool(os.environ.get("LIVEDICT_AI_MOCK"))
+    return bool(os.environ.get("LIVEDICT_AI_MOCK")) or bool(api_key())
 
 
 class AIClient:
@@ -99,6 +120,7 @@ class AIClient:
         self._next = 0
         self._live: set[int] = set()
         self._client = None
+        self._client_key = ""
         self._mock = bool(os.environ.get("LIVEDICT_AI_MOCK"))
         self.usage: dict[int, tuple[int, int]] = {}      # job_id → (输入 token, 输出 token)，供测试和统计
 
@@ -111,11 +133,12 @@ class AIClient:
         return job in self._live
 
     def _get_client(self):
-        key = os.environ.get("ANTHROPIC_API_KEY")
+        key = api_key()
         if not key:
             return None
-        if self._client is None:
+        if self._client is None or key != self._client_key:      # 密钥换了就重建连接
             self._client = _sdk().Anthropic(api_key=key, timeout=20.0, max_retries=1)
+            self._client_key = key
         return self._client
 
     # ---------- 对外接口 ----------

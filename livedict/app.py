@@ -152,7 +152,7 @@ class LiveDict:
 
         # 浏览器扩展：右键菜单“用实时词典翻译”
         self.bridge = Bridge(ensure_token(self.settings, Path(ROOT) / EXT_DIR_NAME), app)
-        self.bridge.translate.connect(self.translate_text)
+        self.bridge.translate.connect(self._external_translate)
 
     # ---------- 托盘 ----------
     def _build_tray(self):
@@ -295,7 +295,13 @@ class LiveDict:
         self.selection.button_shown = True
         self.selbtn.offer()
 
+    def _external_translate(self, text: str):
+        """右键菜单、“译”按钮、快捷键：没有双击时的段落上下文，清掉上一次的。"""
+        self._ctx_para = self._ctx_title = ""
+        self.translate_text(text)
+
     def _selbtn_click(self):
+        self._ctx_para = self._ctx_title = ""
         if self._offer_text:
             self.translate_text(self._offer_text)
         else:
@@ -543,7 +549,7 @@ class LiveDict:
 
     def _hotkey_translate(self, text: str):
         if text.strip():
-            self.translate_text(text)
+            self._external_translate(text)
         else:
             self.tray.showMessage(tr("实时词典"), tr("没有取到选中的文字。先选中一段文字，再按 Ctrl+Alt+T。"))
 

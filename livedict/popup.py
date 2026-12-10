@@ -128,7 +128,7 @@ class Popup(QWidget):
             self._history.append(query)
             self._history = self._history[-50:]
         self._update_back()
-        if not self.search.hasFocus():
+        if not (self.search.hasFocus() and self.isActiveWindow()):     # 正在搜索框里输入时不覆盖
             self.search.setText(query)
         self.view.setUpdatesEnabled(False)
         return time.perf_counter()
