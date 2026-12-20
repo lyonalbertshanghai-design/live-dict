@@ -142,10 +142,12 @@ On macOS the shortcuts are **⌃⌥D** (dictionary window) and **⌃⌥T** (tran
 **⌘C**. Pronunciation uses the built-in voices (British and American English) and `afplay` for the recordings.
 Start at login: menu bar icon → *开机自启* (writes `~/Library/LaunchAgents/com.github.livedict.plist`).
 
-macOS support is new: startup, lookup, the watchdog and the autostart entry are tested automatically on GitHub's
-macOS machines, but reading selections in other apps needs a person granting the permission, so it has not been
-tested on a real Mac yet. If something doesn't work, please open an issue and attach
-`~/Library/Application Support/LiveDict/livedict.log`.
+macOS support is new. Tested automatically on GitHub's macOS machines (see the CI badge): startup, lookup, the
+translation page, the watchdog, the autostart entry, and reading selections in another app (TextEdit: the selected
+word, its paragraph, the window title, the ⌘C fallback and a full double-click lookup). Not yet verified on a real Mac:
+reading web pages in Chrome / Edge through the Accessibility API (if that fails, LiveDict falls back to ⌘C, which is
+tested), the menu bar icon, and the shortcuts on a physical keyboard. If something doesn't work, please open an issue
+and attach `~/Library/Application Support/LiveDict/livedict.log`.
 
 ## Usage
 
@@ -220,6 +222,6 @@ Windows 上的离线英语词典（中文用户看中英对照），翻译功能
 - **AI 是可选的**：整句翻译、语境义项匹配、生词解释这三项需要联网，用的是**你自己的** Anthropic API 密钥（环境变量 `ANTHROPIC_API_KEY`，本项目不附带任何密钥）。费用很低，翻译一段话约 0.0003–0.0005 美元，1 美元能翻译几千次；同样的内容会缓存在本地，不会重复收费。在托盘菜单里关闭 AI 就完全离线、免费。
 - **怎么打开**：点桌面或开始菜单里的“LiveDict”（按 Win 键输入 LiveDict）。已经在运行时，点它只会弹出查词窗口。快捷方式用 `python tools/make_shortcuts.py` 创建。
 - **一直可用**：`run.pyw` 会启动一个看门狗，词典意外退出时自动重启；托盘里选“退出”才真正退出。错误记录在 `%APPDATA%\LiveDict\livedict.log`。
-- **Mac 版（测试版）**：见上面的 *Install on macOS*。在菜单栏运行，第一次需要在“系统设置 → 隐私与安全性 → 辅助功能”里允许 LiveDict；快捷键是 ⌃⌥D / ⌃⌥T。读取其他程序选中文字的部分还没在真机上测试过，有问题欢迎提 issue。
+- **Mac 版（测试版）**：见上面的 *Install on macOS*。在菜单栏运行，第一次需要在“系统设置 → 隐私与安全性 → 辅助功能”里允许 LiveDict；快捷键是 ⌃⌥D / ⌃⌥T。在 GitHub 的 Mac 测试机上已自动测试启动、查词、翻译页、看门狗、开机自启，以及在 TextEdit 里读取选中的词、段落和标题、⌘C 退回方案；Chrome 网页里的读取和实体键盘快捷键还没在真机上验证，有问题欢迎提 issue。
 - **安装**：见上面的 *Install*。依次运行 `download_data.py`（下载约 615 MB 原始数据）、`build_dict.py`（生成约 275 MB 的词库），最后运行 `pythonw run.pyw`。
 - **注意**：Windows 11 开启“智能应用控制”后，会拦截未签名的 `LiveDict.exe`，所以推荐从源码运行。
