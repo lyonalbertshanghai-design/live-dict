@@ -1,6 +1,8 @@
 # LiveDict
 
-**An offline pop-up English dictionary for Windows, with optional AI translation into 20 languages.**
+[![CI](https://github.com/lyonalbertshanghai-design/live-dict/actions/workflows/ci.yml/badge.svg)](https://github.com/lyonalbertshanghai-design/live-dict/actions/workflows/ci.yml)
+
+**An offline pop-up English dictionary for Windows and macOS (beta), with optional AI translation into 20 languages.**
 Double-click any English word in almost any app and its dictionary entry pops up in the corner of the screen.
 Select a sentence and click **译** to translate it.
 
@@ -51,7 +53,11 @@ The AI features call **Claude Haiku 5.5** through the Anthropic API with **your 
 Set it as an environment variable (never in a file):
 
 ```powershell
-setx ANTHROPIC_API_KEY "sk-ant-..."     # then sign out and in again, or restart the app
+setx ANTHROPIC_API_KEY "sk-ant-..."     # Windows: takes effect on the next AI request, no restart needed
+```
+
+```bash
+echo 'export ANTHROPIC_API_KEY="sk-ant-..."' >> ~/.zshrc    # macOS: LiveDict reads it from your login shell
 ```
 
 Get a key at <https://console.anthropic.com>. Typical cost with Claude Haiku 5.5 ($0.10 / $0.50 per million input/output tokens):
@@ -71,9 +77,10 @@ Turn AI off from the tray menu (*启用 AI（联网）*) to stay completely offl
   Selections that look like API keys, passwords or tokens are never sent.
 - To upload.wikimedia.org (only when AI is on, i.e. not in offline mode): requests for pronunciation recordings of words you play.
 - The browser extension only talks to the dictionary on `127.0.0.1`, using a random token that web pages cannot read.
-- History and the AI cache stay in `%APPDATA%\LiveDict\`.
+- History, the AI cache and the log stay on your computer: `%APPDATA%\LiveDict\` on Windows,
+  `~/Library/Application Support/LiveDict/` on macOS.
 
-## Install (Windows 10/11, Python 3.10+)
+## Install on Windows (10/11, Python 3.10+)
 
 ```powershell
 git clone https://github.com/lyonalbertshanghai-design/live-dict.git
@@ -91,7 +98,7 @@ After building, `data/raw/` can be deleted. Quit from the tray icon's menu → *
 running, the shortcut just brings up the dictionary window; if not, it starts it and shows the window.
 
 `run.pyw` starts a small watchdog that runs the dictionary and restarts it automatically if it ever exits
-unexpectedly (it gives up after 5 crashes in 10 minutes). Quitting from the tray really quits.
+unexpectedly (it gives up after 8 crashes in 10 minutes). Quitting from the tray really quits.
 When started from a terminal or editor, the watchdog first detaches from that program's job object, so closing
 the terminal does not take LiveDict down with it. Errors and crash tracebacks are written to `%APPDATA%\LiveDict\livedict.log`.
 To start with Windows: tray menu → *开机自启* (writes `HKCU\...\Run\LiveDict`; uncheck to remove).
@@ -113,15 +120,42 @@ python tools/package.py           # output in dist\LiveDict\ (~375 MB including 
 Note: with Windows 11 **Smart App Control** turned on, an unsigned `LiveDict.exe` is blocked silently.
 Running from source with `pythonw run.pyw` is not affected (pythonw.exe is signed), which is why it is the recommended way.
 
+## Install on macOS (beta, Python 3.10+)
+
+```bash
+git clone https://github.com/lyonalbertshanghai-design/live-dict.git
+cd live-dict
+python3 -m pip install -r requirements.txt     # includes PyObjC for the macOS APIs
+python3 tools/download_data.py                 # one time: ~615 MB of dictionary sources
+python3 tools/build_dict.py                    # one time: builds data/dict.db (~275 MB)
+python3 tools/make_shortcuts.py                # creates ~/Applications/LiveDict.app
+open ~/Applications/LiveDict.app               # or Spotlight / Launchpad: LiveDict
+```
+
+LiveDict runs in the **menu bar** (no Dock icon). The first time, macOS asks for the **Accessibility** permission:
+allow *LiveDict* in **System Settings → Privacy & Security → Accessibility**, then open LiveDict again. Without it the
+offline dictionary and the search window (menu bar → *查词…*) still work, but double-click lookup, the **译** button and
+the shortcuts can't see other apps. If you start it from Terminal instead (`python3 run.pyw --show`), the permission
+belongs to Terminal.
+
+On macOS the shortcuts are **⌃⌥D** (dictionary window) and **⌃⌥T** (translate the selection); simulated copying uses
+**⌘C**. Pronunciation uses the built-in voices (British and American English) and `afplay` for the recordings.
+Start at login: menu bar icon → *开机自启* (writes `~/Library/LaunchAgents/com.github.livedict.plist`).
+
+macOS support is new: startup, lookup, the watchdog and the autostart entry are tested automatically on GitHub's
+macOS machines, but reading selections in other apps needs a person granting the permission, so it has not been
+tested on a real Mac yet. If something doesn't work, please open an issue and attach
+`~/Library/Application Support/LiveDict/livedict.log`.
+
 ## Usage
 
 | Action | What happens |
 |---|---|
 | Double-click an English word | Dictionary entry pops up (bottom-right, stays until closed) |
 | Drag-select / triple-click a sentence → click **译** | Translation page |
-| Select text → **Ctrl+Alt+T** | Translation page (any app, e.g. email) |
+| Select text → **Ctrl+Alt+T** (Mac: ⌃⌥T) | Translation page (any app, e.g. email) |
 | Right-click selection in Edge/Chrome → *用实时词典翻译* | Translation page |
-| **Ctrl+Alt+D** | Show/hide the dictionary window with the search box |
+| **Ctrl+Alt+D** (Mac: ⌃⌥D) | Show/hide the dictionary window with the search box |
 | Click a phrase / synonym / suggestion | Jump to that entry; **Alt+←** goes back |
 | 🔊 | Play pronunciation; on the translation page, read the whole text aloud |
 
@@ -133,6 +167,7 @@ never in terminals or code editors, and your clipboard is restored right after.
 
 ```powershell
 python tests/test_textfilter.py              # unit tests for text filtering
+python tests/smoke_platform.py               # whole app on a tiny fixture dictionary (Windows + macOS, run by CI)
 python tests/check_dict.py                   # sample entries and lookup times
 python tests/smoke_ui.py <out_dir> dark      # UI screenshots (temporarily uses the clipboard)
 python tests/smoke_ai.py <out_dir> dark ok   # AI sections with a mocked AI (no network)
@@ -143,6 +178,9 @@ python tests/live_api_check.py               # real API call - costs a fraction 
 ## Project layout
 
 - `run.pyw`, `livedict/supervisor.py` — watchdog that keeps the dictionary running
+- `livedict/selection_win.py`, `livedict/selection_mac.py` — double-click / drag-select detection and reading the
+  selection (Windows: mouse hook + UI Automation; macOS: NSEvent + Accessibility API)
+- `livedict/hotkey_win.py`, `livedict/hotkey_mac.py`, `livedict/mac_util.py` — global shortcuts, macOS helpers
 - `livedict/app.py` — entry point, tray menu, wiring, error log
 - `livedict/selection.py` — double-click / drag-select detection, UI Automation reading, copy fallback
 - `livedict/selbutton.py` — the floating **译** button
@@ -182,5 +220,6 @@ Windows 上的离线英语词典（中文用户看中英对照），翻译功能
 - **AI 是可选的**：整句翻译、语境义项匹配、生词解释这三项需要联网，用的是**你自己的** Anthropic API 密钥（环境变量 `ANTHROPIC_API_KEY`，本项目不附带任何密钥）。费用很低，翻译一段话约 0.0003–0.0005 美元，1 美元能翻译几千次；同样的内容会缓存在本地，不会重复收费。在托盘菜单里关闭 AI 就完全离线、免费。
 - **怎么打开**：点桌面或开始菜单里的“LiveDict”（按 Win 键输入 LiveDict）。已经在运行时，点它只会弹出查词窗口。快捷方式用 `python tools/make_shortcuts.py` 创建。
 - **一直可用**：`run.pyw` 会启动一个看门狗，词典意外退出时自动重启；托盘里选“退出”才真正退出。错误记录在 `%APPDATA%\LiveDict\livedict.log`。
+- **Mac 版（测试版）**：见上面的 *Install on macOS*。在菜单栏运行，第一次需要在“系统设置 → 隐私与安全性 → 辅助功能”里允许 LiveDict；快捷键是 ⌃⌥D / ⌃⌥T。读取其他程序选中文字的部分还没在真机上测试过，有问题欢迎提 issue。
 - **安装**：见上面的 *Install*。依次运行 `download_data.py`（下载约 615 MB 原始数据）、`build_dict.py`（生成约 275 MB 的词库），最后运行 `pythonw run.pyw`。
 - **注意**：Windows 11 开启“智能应用控制”后，会拦截未签名的 `LiveDict.exe`，所以推荐从源码运行。

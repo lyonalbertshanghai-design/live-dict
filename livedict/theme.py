@@ -1,12 +1,25 @@
 """深色 / 浅色两套配色与字体。"""
 from __future__ import annotations
 
-SANS = '"Segoe UI", "Microsoft YaHei UI"'
-MONO = '"Cascadia Mono", Consolas, "Microsoft YaHei UI"'
-SANS_LIST = ["Segoe UI", "Microsoft YaHei UI"]
-MONO_LIST = ["Cascadia Mono", "Consolas", "Microsoft YaHei UI"]
-ICONS = '"Segoe Fluent Icons", "Segoe MDL2 Assets"'   # Windows 自带的单色图标字体
-ICON_BACK, ICON_PIN, ICON_PINNED, ICON_CLOSE, ICON_SPEAK = "", "", "", "", ""
+import sys
+
+if sys.platform == "darwin":
+    # macOS：系统字体 + 苹方；没有 Segoe 图标字体，用普通 Unicode 符号
+    SANS = '"Helvetica Neue", "PingFang SC"'
+    MONO = 'Menlo, "PingFang SC"'
+    SANS_LIST = ["Helvetica Neue", "PingFang SC"]
+    MONO_LIST = ["Menlo", "PingFang SC"]
+    ICONS = SANS
+    ICON_BACK, ICON_PIN, ICON_PINNED, ICON_CLOSE, ICON_SPEAK = "\u2190", "\u25cb", "\u25cf", "\u2715", "\u25b6"
+    ICON_TRANSLATE = "A\u2192"          # 英文界面里“译”按钮上的符号
+else:
+    SANS = '"Segoe UI", "Microsoft YaHei UI"'
+    MONO = '"Cascadia Mono", Consolas, "Microsoft YaHei UI"'
+    SANS_LIST = ["Segoe UI", "Microsoft YaHei UI"]
+    MONO_LIST = ["Cascadia Mono", "Consolas", "Microsoft YaHei UI"]
+    ICONS = '"Segoe Fluent Icons", "Segoe MDL2 Assets"'   # Windows 自带的单色图标字体
+    ICON_BACK, ICON_PIN, ICON_PINNED, ICON_CLOSE, ICON_SPEAK = "\ue72b", "\ue718", "\ue840", "\ue711", "\ue767"
+    ICON_TRANSLATE = "\ue8c1"           # Segoe 图标字体里的 Translate
 
 DARK = {
     "name": "dark",

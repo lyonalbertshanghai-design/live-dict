@@ -1,6 +1,7 @@
 """置顶、无边框、带阴影和淡入淡出的词典小窗：搜索框 + 词条视图。"""
 from __future__ import annotations
 
+import sys
 import time
 
 from PySide6.QtCore import (QEasingCurve, QPoint, QPropertyAnimation, QStringListModel, Qt,
@@ -28,6 +29,8 @@ class Popup(QWidget):
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WA_TranslucentBackground)
+        if sys.platform == "darwin":       # macOS 默认在本程序失去焦点时隐藏工具窗口；词典窗口要一直留着
+            self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
         self.setFixedWidth(WIDTH + SHADOW * 2)
         self.t = theme
 
@@ -220,6 +223,9 @@ class Popup(QWidget):
             self._animate(1.0, 100)
         self.raise_()
         if focus_search:
+            if sys.platform == "darwin":   # 菜单栏程序要先把自己切到前台，搜索框才能接收键盘输入
+                from .mac_util import activate_app
+                activate_app()
             self.activateWindow()
             self.search.setFocus()
             self.search.selectAll()

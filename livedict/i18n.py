@@ -6,6 +6,8 @@
 """
 from __future__ import annotations
 
+import sys
+
 from PySide6.QtCore import QLocale
 
 # (code, native name, English name) — the English name is what the AI prompt uses
@@ -73,9 +75,17 @@ def is_chinese(code: str) -> bool:
     return code.startswith("zh")
 
 
+# macOS 上的快捷键写法：Ctrl+Alt+D → ⌃⌥D，Alt+← → ⌥←
+_MAC_KEYS = (("Ctrl+Alt+", "\u2303\u2325"), ("Alt+\u2190", "\u2325\u2190"))
+
+
 def tr(s: str, **kw) -> str:
     text = EN.get(s, s) if _ui == "en" else s
-    return text.format(**kw) if kw else text
+    text = text.format(**kw) if kw else text
+    if sys.platform == "darwin":
+        for a, b in _MAC_KEYS:
+            text = text.replace(a, b)
+    return text
 
 
 EN = {
@@ -126,6 +136,10 @@ EN = {
     "找不到词库 {path}。\n源码运行时请先执行 python tools/download_data.py 和 python tools/build_dict.py。":
         "Dictionary database not found: {path}\nRun python tools/download_data.py and python tools/build_dict.py first.",
     "界面语言已切换，正在重启…": "Interface language changed - restarting…",
+    "请在“系统设置 → 隐私与安全性 → 辅助功能”里允许 LiveDict（或运行它的终端 / Python），"
+    "双击取词、划选翻译和快捷键才能使用。":
+        "Allow LiveDict (or the Terminal / Python that runs it) in System Settings → Privacy & Security → "
+        "Accessibility, so double-click lookup, the translate button and the shortcuts can work.",
     # ---- popup ----
     "后退（Alt+←）": "Back (Alt+←)",
     "查词…": "Look up…",

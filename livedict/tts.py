@@ -1,14 +1,16 @@
 """发音。
 
 - 单词：优先播放 Wiktionary 上的真人录音（Wikimedia Commons，英式/美式），首次联网下载后缓存在本地
-- 没有录音、下载失败或“完全离线”时：用 Windows 自带的英文语音（QtTextToSpeech）
-- 句子：用 Windows 英文语音朗读
+- 没有录音、下载失败或“完全离线”时：用系统自带的英文语音（QtTextToSpeech：Windows 语音 / macOS 语音）
+- 句子：用系统英文语音朗读
+- 录音播放：Windows 用 MCI（winmm），macOS 用系统自带的 afplay
 """
 from __future__ import annotations
 
-import ctypes
 import os
 import re
+import subprocess
+import sys
 
 from PySide6.QtCore import QLocale, QObject, QUrl, Signal
 from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest
@@ -19,12 +21,20 @@ COMMONS = "https://upload.wikimedia.org/wikipedia/commons/"
 USER_AGENT = "LiveDict/1.0 (offline English dictionary; plays Wiktionary pronunciation recordings)"
 MAX_AUDIO = 2_000_000
 
-_winmm = ctypes.WinDLL("winmm")
-_winmm.mciSendStringW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
+IS_WIN = sys.platform == "win32"
+if IS_WIN:
+    import ctypes
+    _winmm = ctypes.WinDLL("winmm")
+    _winmm.mciSendStringW.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint, ctypes.c_void_p]
 
 
 def _mci(cmd: str) -> int:
     return _winmm.mciSendStringW(cmd, None, 0, None)
+
+
+def _looks_like_mp3(data: bytes) -> bool:
+    """ID3 标签或 MPEG 帧头；挡掉出错时服务器返回的网页之类。"""
+    return data[:3] == b"ID3" or (len(data) > 1 and data[0] == 0xFF and data[1] & 0xE0 == 0xE0)
 
 
 class Speaker(QObject):
@@ -39,11 +49,14 @@ class Speaker(QObject):
         self._net = QNetworkAccessManager(self)
         self._pending = None
         self._mci_open = False
+        self._player: subprocess.Popen | None = None      # macOS：afplay 进程
         try:
             from PySide6.QtTextToSpeech import QTextToSpeech
-            for engine in ("winrt", "sapi"):
-                if engine not in QTextToSpeech.availableEngines():
-                    continue
+            available = QTextToSpeech.availableEngines()
+            preferred = ["winrt", "sapi", "darwin", "macos"]
+            engines = [e for e in preferred if e in available] + \
+                [e for e in available if e not in preferred and e != "mock"]
+            for engine in engines:
                 tts = QTextToSpeech(engine)
                 voices = {}
                 # availableVoices() 只列出当前语言的语音（本机是中文），要先切到各个英文 locale 再列
@@ -121,7 +134,7 @@ class Speaker(QObject):
             reply.deleteLater()
             if reply.error() == reply.NetworkError.OperationCanceledError:
                 return
-            if data and len(data) < MAX_AUDIO:
+            if data and len(data) < MAX_AUDIO and _looks_like_mp3(data):
                 try:
                     os.makedirs(self._cache, exist_ok=True)
                     with open(local, "wb") as f:
@@ -138,12 +151,26 @@ class Speaker(QObject):
         self._stop_audio()
         if self._tts:
             self._tts.stop()
+        if not IS_WIN:
+            try:
+                with open(local, "rb") as f:
+                    if not _looks_like_mp3(f.read(4)):
+                        return False
+                self._player = subprocess.Popen(["afplay", local], stdin=subprocess.DEVNULL,
+                                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+            except OSError:
+                return False
         if _mci(f'open "{local}" type mpegvideo alias livedict_snd') != 0:
             return False
         self._mci_open = True
         return _mci("play livedict_snd") == 0
 
     def _stop_audio(self):
+        if self._player is not None:
+            if self._player.poll() is None:
+                self._player.terminate()
+            self._player = None
         if self._mci_open:
             _mci("close livedict_snd")
             self._mci_open = False

@@ -16,7 +16,7 @@ from PySide6.QtGui import QFont  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from livedict.app import DEFAULT_DB, LiveDict  # noqa: E402
-from livedict.hotkey import WM_HOTKEY  # noqa: E402
+from livedict.hotkey_win import WM_HOTKEY  # noqa: E402
 from livedict.theme import SANS_LIST  # noqa: E402
 
 app = QApplication(sys.argv)

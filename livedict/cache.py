@@ -1,16 +1,24 @@
-"""AI 结果的本地 SQLite 缓存：相同输入不重复请求。位置：%APPDATA%\\LiveDict\\cache.db"""
+"""AI 结果的本地 SQLite 缓存：相同输入不重复请求。位置见 default_dir()。"""
 from __future__ import annotations
 
 import hashlib
 import os
 import sqlite3
+import sys
 import threading
 import time
 
 
 def default_dir() -> str:
-    base = os.environ.get("APPDATA") or os.path.expanduser("~")
-    d = os.path.join(base, "LiveDict")
+    """本地数据目录：Windows 为 %APPDATA%\\LiveDict，macOS 为 ~/Library/Application Support/LiveDict。
+    设置环境变量 LIVEDICT_DATA_DIR 可以改到别处（测试用）。"""
+    d = os.environ.get("LIVEDICT_DATA_DIR")
+    if not d:
+        if sys.platform == "darwin":
+            base = os.path.expanduser("~/Library/Application Support")
+        else:
+            base = os.environ.get("APPDATA") or os.path.expanduser("~")
+        d = os.path.join(base, "LiveDict")
     os.makedirs(d, exist_ok=True)
     return d
 

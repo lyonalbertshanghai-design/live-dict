@@ -8,6 +8,9 @@
 from __future__ import annotations
 
 import os
+import re
+import subprocess
+import sys
 import threading
 import time
 
@@ -87,9 +90,53 @@ def friendly_error(e: Exception) -> str:
     return tr("AI 出现未知错误：{name}", name=type(e).__name__)
 
 
-def _saved_key() -> str:
-    """用户/系统环境变量 ANTHROPIC_API_KEY 的当前值（注册表里保存的那份）。
-    用 setx 换了密钥后，已经在运行的程序（以及看门狗重启的进程）环境里还是旧值；从这里读才能立刻生效。"""
+_shell_key = {"value": None, "at": 0.0, "busy": False}
+_shell_lock = threading.Lock()
+SHELL_KEY_TTL = 300
+
+
+def _read_login_shell_key() -> str:
+    """macOS：从登录 shell 读 ANTHROPIC_API_KEY（~/.zshrc 等里 export 的值）。
+    从“应用程序”、登录项或 launchd 启动的程序拿不到 shell 里设置的环境变量，所以要这样读；不写入任何地方。"""
+    shell = os.environ.get("SHELL") or "/bin/zsh"
+    try:
+        out = subprocess.run([shell, "-ilc", 'printf "__LDK__%s__LDK__" "$ANTHROPIC_API_KEY"'],
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=8)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    m = re.search(r"__LDK__(.*?)__LDK__", out.stdout, re.S)       # 登录脚本可能还会打印别的东西
+    return m.group(1).strip() if m else ""
+
+
+def _refresh_shell_key() -> None:
+    value = _read_login_shell_key()
+    with _shell_lock:
+        _shell_key.update(value=value, at=time.time(), busy=False)
+
+
+def _shell_key_value(block: bool) -> str:
+    """缓存 5 分钟。block=False（界面线程）时不等待：先用缓存，同时在后台刷新。"""
+    with _shell_lock:
+        fresh = _shell_key["value"] is not None and time.time() - _shell_key["at"] < SHELL_KEY_TTL
+        if fresh:
+            return _shell_key["value"]
+        if not block:
+            if not _shell_key["busy"]:
+                _shell_key["busy"] = True
+                threading.Thread(target=_refresh_shell_key, daemon=True).start()
+            return _shell_key["value"] or ""
+    _refresh_shell_key()
+    return _shell_key["value"] or ""
+
+
+def _saved_key(block: bool = True) -> str:
+    """环境变量 ANTHROPIC_API_KEY 当前保存的值。
+    Windows：注册表里的用户/系统环境变量。用 setx 换了密钥后，已经在运行的程序（以及看门狗重启的进程）
+    环境里还是旧值；从这里读才能立刻生效。macOS：登录 shell 里的值。"""
+    if sys.platform == "darwin":
+        return _shell_key_value(block)
+    if sys.platform != "win32":
+        return ""
     import winreg
     for hive, path in ((winreg.HKEY_CURRENT_USER, "Environment"),
                        (winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")):
@@ -103,13 +150,13 @@ def _saved_key() -> str:
     return ""
 
 
-def api_key() -> str:
+def api_key(block: bool = True) -> str:
     """只来自环境变量 ANTHROPIC_API_KEY：优先取已保存的最新值，其次本进程环境；不写入任何地方。"""
-    return _saved_key() or os.environ.get("ANTHROPIC_API_KEY", "").strip()
+    return _saved_key(block) or os.environ.get("ANTHROPIC_API_KEY", "").strip()
 
 
 def has_key() -> bool:
-    return bool(os.environ.get("LIVEDICT_AI_MOCK")) or bool(api_key())
+    return bool(os.environ.get("LIVEDICT_AI_MOCK")) or bool(api_key(block=False))
 
 
 class AIClient:

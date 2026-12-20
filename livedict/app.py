@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -32,7 +33,7 @@ from .popup import Popup
 from .segment import Segmenter
 from .selbutton import SelButton
 from .selection import SelectionWatcher, foreground_title
-from .theme import SANS_LIST, THEMES
+from .theme import MONO_LIST, SANS_LIST, THEMES
 from .tts import Speaker
 
 DEBOUNCE_MS = 150
@@ -47,7 +48,9 @@ STOPWORDS = set("""a an the and or but if then else of to in on at by for with f
 being it its this that these those i you he she we they them his her our your their not no do does did done
 have has had can could will would shall should may might must about into over under than so such very just
 also only more most other some any all each every what which who whom whose when where why how there here""".split())
-SECRET_NOTE = "疑似密钥或密码，未发送给 AI（离线词典照常查询）。"      # 显示时经过 tr()
+SECRET_NOTE = "疑似密钥或密码，未发送给 AI（离线词典照常查询）。"
+MAC_PERMISSION = ("请在“系统设置 → 隐私与安全性 → 辅助功能”里允许 LiveDict（或运行它的终端 / Python），"
+                  "双击取词、划选翻译和快捷键才能使用。")      # 显示时经过 tr()
 
 if getattr(sys, "frozen", False):          # 打包后：词库放在 LiveDict.exe 旁边的 data 目录
     ROOT = os.path.dirname(sys.executable)
@@ -64,7 +67,7 @@ def _make_icon(color="#e0a45b") -> QIcon:
     p.setBrush(QColor("#1f2026"))
     p.setPen(QColor(color))
     p.drawRoundedRect(4, 4, 56, 56, 12, 12)
-    p.setFont(QFont("Cascadia Mono", 28, QFont.Bold))
+    p.setFont(QFont(MONO_LIST[0], 28, QFont.Bold))
     p.drawText(pm.rect(), 0x84, "D")
     p.end()
     return QIcon(pm)
@@ -145,10 +148,15 @@ class LiveDict:
         self.hotkey_tr = GlobalHotkey(app, key="T", hotkey_id=0xD1C8)
         self.hotkey_tr.activated.connect(self.selection.request_translate)
         app.aboutToQuit.connect(self.hotkey_tr.unregister)
-        if not self.hotkey_tr.ok:
-            self.tray.showMessage(tr("实时词典"), tr("快捷键 Ctrl+Alt+T 已被其他程序占用，选中翻译可改用浏览器右键菜单。"))
-        if not self.hotkey.ok:
-            self.tray.showMessage(tr("实时词典"), tr("快捷键 Ctrl+Alt+D 已被其他程序占用，可用托盘菜单打开查词窗口。"))
+        if sys.platform == "darwin":
+            # Mac 上双击取词、划选和快捷键都要“辅助功能”权限；没有权限时提示去哪里打开
+            if not self.selection.uia_ok:
+                self.tray.showMessage(tr("实时词典"), tr(MAC_PERMISSION))
+        else:
+            if not self.hotkey_tr.ok:
+                self.tray.showMessage(tr("实时词典"), tr("快捷键 Ctrl+Alt+T 已被其他程序占用，选中翻译可改用浏览器右键菜单。"))
+            if not self.hotkey.ok:
+                self.tray.showMessage(tr("实时词典"), tr("快捷键 Ctrl+Alt+D 已被其他程序占用，可用托盘菜单打开查词窗口。"))
 
         # 浏览器扩展：右键菜单“用实时词典翻译”
         self.bridge = Bridge(ensure_token(self.settings, Path(ROOT) / EXT_DIR_NAME), app)
@@ -694,7 +702,11 @@ def setup_logging() -> None:
         traceback.print_exception(t, v, tb, file=_log_file)
     sys.excepthook = hook
     threading.excepthook = lambda a: hook(a.exc_type, a.exc_value, a.exc_traceback)
-    if sys.stderr is None:            # pythonw：把其余输出也收进日志
+    try:
+        console = sys.stderr is not None and sys.stderr.isatty()
+    except (AttributeError, ValueError):
+        console = False
+    if not console:                   # pythonw / 从 Mac 应用或开机自启启动：没有控制台，其余输出也收进日志
         sys.stderr = _log_file
 
 
@@ -711,6 +723,9 @@ def main() -> int:
     app.setApplicationName("LiveDict")
     app.setFont(QFont(SANS_LIST))
     signal.signal(signal.SIGINT, signal.SIG_DFL)
+    if sys.platform == "darwin":
+        from .mac_util import make_accessory_app
+        make_accessory_app()          # 菜单栏程序：不在程序坞里显示图标
     pref = QSettings("LiveDict", "LiveDict").value("ui_lang", "auto")
     set_ui(system_ui() if pref == "auto" else pref)
 
@@ -723,7 +738,7 @@ def main() -> int:
         return 1
     # 只允许运行一个实例，避免快捷键冲突和重复监听
     from PySide6.QtCore import QLockFile
-    lock = QLockFile(os.path.join(os.environ.get("TEMP", ROOT), "livedict.lock"))
+    lock = QLockFile(os.path.join(tempfile.gettempdir(), "livedict.lock"))
     if not lock.tryLock(10000 if args.restarted else 100):    # 切换界面语言重启时，等旧进程退出
         if args.show:                                           # 已经有一个在运行：让它显示窗口
             from .supervisor import notify_show
