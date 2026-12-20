@@ -9,6 +9,7 @@ including the paragraph context, the simulated Cmd+C fallback and a full double-
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 import time
@@ -54,6 +55,16 @@ def wait_front(bundle, seconds=10):
         time.sleep(0.3)
     return mac_util.frontmost_app()
 
+
+class StepTimeout(Exception):
+    pass
+
+
+def _alarm(*_):
+    raise StepTimeout()
+
+
+signal.signal(signal.SIGALRM, _alarm)       # one hanging step must not block the whole run
 
 qapp = QCoreApplication([])
 check("Accessibility permission", mac_util.is_trusted())
@@ -105,25 +116,32 @@ subprocess.run(["killall", "TextEdit"])
 
 # ---------- Chrome (web content needs AXManualAccessibility) ----------
 chrome = "/Applications/Google Chrome.app"
-if os.path.isdir(chrome):
-    page = os.path.join(TMPDIR, "livedict_ax.html")
-    with open(page, "w") as f:
-        f.write(f"<title>LiveDict AX test</title><p>{TEXT}</p>")
-    subprocess.run(["open", "-a", chrome, "--args", "--no-first-run", "--no-default-browser-check", page])
-    app = wait_front("com.google.chrome", 25)
-    time.sleep(4)
-    key_cmd(KEY_A)
-    time.sleep(1)
-    sel = ""
-    for _ in range(5):                         # Chromium builds its accessibility tree after the first request
-        sel, _ = S.read_selection(app.pid)
-        if sel.strip():
-            break
-        time.sleep(1)
-    check("read selection in a Chrome web page", TEXT in sel, repr(sel[:60]))
-    subprocess.run(["killall", "Google Chrome"])
-else:
-    print("SKIP  Chrome not installed")
+signal.alarm(90)
+try:
+  if os.path.isdir(chrome):
+      page = os.path.join(TMPDIR, "livedict_ax.html")
+      with open(page, "w") as f:
+          f.write(f"<title>LiveDict AX test</title><p>{TEXT}</p>")
+      subprocess.run(["open", "-a", chrome, "--args", "--no-first-run", "--no-default-browser-check", page])
+      app = wait_front("com.google.chrome", 25)
+      time.sleep(4)
+      key_cmd(KEY_A)
+      time.sleep(1)
+      sel = ""
+      for _ in range(5):                         # Chromium builds its accessibility tree after the first request
+          sel, _ = S.read_selection(app.pid)
+          if sel.strip():
+              break
+          time.sleep(1)
+      check("read selection in a Chrome web page", TEXT in sel, repr(sel[:60]))
+      subprocess.run(["killall", "Google Chrome"])
+  else:
+      print("SKIP  Chrome not installed")
+except StepTimeout:
+    check("read selection in a Chrome web page", False, "timed out after 90 s")
+finally:
+    signal.alarm(0)
+    subprocess.run(["killall", "Google Chrome"], capture_output=True)
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

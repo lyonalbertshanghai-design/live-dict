@@ -7,11 +7,14 @@
 from __future__ import annotations
 
 try:
-    from AppKit import NSApplication, NSWorkspace
+    from AppKit import NSApplication, NSRunningApplication, NSWorkspace
     try:
-        from ApplicationServices import AXIsProcessTrusted, AXIsProcessTrustedWithOptions
+        from ApplicationServices import (AXIsProcessTrusted, AXIsProcessTrustedWithOptions,
+                                         AXUIElementCopyAttributeValue, AXUIElementCreateSystemWide,
+                                         AXUIElementGetPid)
     except ImportError:                       # older PyObjC layouts
-        from HIServices import AXIsProcessTrusted, AXIsProcessTrustedWithOptions
+        from HIServices import (AXIsProcessTrusted, AXIsProcessTrustedWithOptions, AXUIElementCopyAttributeValue,
+                                AXUIElementCreateSystemWide, AXUIElementGetPid)
     HAVE_OBJC = True
 except ImportError:                           # PyObjC not installed: the app still runs, without these features
     HAVE_OBJC = False
@@ -47,10 +50,26 @@ class FrontApp:
         self.pid, self.bundle, self.name = pid, bundle, name
 
 
+def _focused_pid() -> int | None:
+    """The app that has keyboard focus, asked live from the Accessibility server. NSWorkspace's
+    frontmostApplication is only refreshed by the main thread's Cocoa run loop and can be stale."""
+    try:
+        err, app_el = AXUIElementCopyAttributeValue(AXUIElementCreateSystemWide(), "AXFocusedApplication", None)
+        if err != 0 or app_el is None:
+            return None
+        err, pid = AXUIElementGetPid(app_el, None)
+        return int(pid) if err == 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def frontmost_app() -> FrontApp | None:
     if not HAVE_OBJC:
         return None
-    app = NSWorkspace.sharedWorkspace().frontmostApplication()
+    pid = _focused_pid()
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid) if pid else None
+    if app is None:
+        app = NSWorkspace.sharedWorkspace().frontmostApplication()
     if app is None:
         return None
     return FrontApp(int(app.processIdentifier()), str(app.bundleIdentifier() or "").lower(),
