@@ -28,3 +28,8 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONIOENCODING: utf-8
+      - name: macOS - read selections in TextEdit and Chrome (Accessibility API)
+        if: runner.os == 'macOS'
+        run: python tests/mac_ax_check.py
+        env:
+          PYTHONIOENCODING: utf-8
