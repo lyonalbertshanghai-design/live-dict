@@ -123,15 +123,18 @@ try:
     sel, _ = S.read_selection(pid)
     check("read a whole-text selection in TextEdit", sel.strip() == TEXT, f"err={err} sel={sel[:40]!r}")
 
-    start = TEXT.index("ephemeral")
-    err = select_range(area, start, len("ephemeral"))
-    time.sleep(0.5)
-    sel, para = S.read_selection(pid, with_context=True)
-    check("read one selected word + paragraph context", sel == "ephemeral" and TEXT in para,
-          f"err={err} sel={sel!r} para={para[:40]!r}")
-
     front = bring_front(te, "com.apple.TextEdit")
     log(f"TextEdit in front: {front}")
+    start = TEXT.index("ephemeral")
+    err = select_range(area, start, len("ephemeral"))
+    sel = para = ""
+    for _ in range(6):                         # the app applies the new selection a moment later
+        time.sleep(0.5)
+        sel, para = S.read_selection(pid, with_context=True)
+        if sel == "ephemeral":
+            break
+    check("read one selected word + paragraph context", sel == "ephemeral" and TEXT in para,
+          f"err={err} sel={sel!r} para={para[:40]!r}")
     check("window title of the front window", S.foreground_title() == "livedict_ax.txt", repr(S.foreground_title()))
 
     # simulated Cmd+C (the fallback for apps without Accessibility support)
@@ -165,8 +168,11 @@ if os.path.isdir(chrome):
         page = os.path.join(TMPDIR, "livedict_ax.html")
         with open(page, "w") as f:
             f.write(f"<title>LiveDict AX test</title><p>{TEXT}</p>")
-        subprocess.run(["open", "-a", chrome, "--args", "--no-first-run", "--no-default-browser-check",
-                        "--disable-features=ChromeWhatsNewUI", page])
+        # start the binary directly with a throwaway profile: `open -a` stalls on a fresh CI machine
+        profile = os.path.join(TMPDIR, "chrome-profile")
+        proc = subprocess.Popen([os.path.join(chrome, "Contents", "MacOS", "Google Chrome"), f"--user-data-dir={profile}",
+                                 "--no-first-run", "--no-default-browser-check", "--disable-sync", page],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         log("chrome launched")
         cr = running("com.google.Chrome", 60)
         log(f"chrome running: {cr is not None}")
