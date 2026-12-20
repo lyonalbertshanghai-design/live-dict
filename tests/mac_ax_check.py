@@ -30,11 +30,19 @@ def check(name, ok, detail=""):
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail else ""), flush=True)
 
 
-def osa(*lines):
-    args = ["osascript"]
-    for ln in lines:
-        args += ["-e", ln]
-    return subprocess.run(args, capture_output=True, text=True, timeout=30)
+def key_cmd(keycode):
+    """Press Cmd+<key> with a synthetic key event (needs only the Accessibility permission; AppleScript would
+    need a separate Automation permission that CI cannot grant)."""
+    import Quartz
+    for down in (True, False):
+        ev = Quartz.CGEventCreateKeyboardEvent(None, keycode, down)
+        Quartz.CGEventSetFlags(ev, Quartz.kCGEventFlagMaskCommand)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+        time.sleep(0.05)
+
+
+KEY_A = 0
+TMPDIR = os.environ.get("RUNNER_TEMP") or "/tmp"
 
 
 def wait_front(bundle, seconds=10):
@@ -51,11 +59,14 @@ qapp = QCoreApplication([])
 check("Accessibility permission", mac_util.is_trusted())
 
 # ---------- TextEdit ----------
-osa('tell application "TextEdit" to activate',
-    f'tell application "TextEdit" to make new document with properties {{text:"{TEXT}"}}')
-app = wait_front("com.apple.textedit")
+txt = os.path.join(TMPDIR, "livedict_ax.txt")
+with open(txt, "w") as f:
+    f.write(TEXT)
+subprocess.run(["open", "-a", "TextEdit", txt])
+app = wait_front("com.apple.textedit", 20)
 check("TextEdit is frontmost", app is not None and app.bundle == "com.apple.textedit", app and app.bundle)
-osa('tell application "System Events" to keystroke "a" using command down')
+time.sleep(2)
+key_cmd(KEY_A)
 time.sleep(1)
 sel, para = S.read_selection(app.pid, with_context=True)
 check("read select-all in TextEdit", sel.strip() == TEXT, repr(sel[:60]))
@@ -90,18 +101,18 @@ w.selected.connect(lambda text, p, title: got.append((text, title)))
 w._run_job(os.getpid(), "dbl", 0.0, 0.0)
 qapp.processEvents()
 check("double-click job emits the word", got and got[0][0] == "ephemeral", str(got[:1]))
-osa('tell application "TextEdit" to close every document saving no', 'tell application "TextEdit" to quit')
+subprocess.run(["killall", "TextEdit"])
 
 # ---------- Chrome (web content needs AXManualAccessibility) ----------
 chrome = "/Applications/Google Chrome.app"
 if os.path.isdir(chrome):
-    page = os.path.join(os.environ.get("RUNNER_TEMP", "/tmp"), "livedict_ax.html")
+    page = os.path.join(TMPDIR, "livedict_ax.html")
     with open(page, "w") as f:
         f.write(f"<title>LiveDict AX test</title><p>{TEXT}</p>")
     subprocess.run(["open", "-a", chrome, "--args", "--no-first-run", "--no-default-browser-check", page])
     app = wait_front("com.google.chrome", 25)
     time.sleep(4)
-    osa('tell application "System Events" to keystroke "a" using command down')
+    key_cmd(KEY_A)
     time.sleep(1)
     sel = ""
     for _ in range(5):                         # Chromium builds its accessibility tree after the first request
@@ -110,7 +121,7 @@ if os.path.isdir(chrome):
             break
         time.sleep(1)
     check("read selection in a Chrome web page", TEXT in sel, repr(sel[:60]))
-    osa('tell application "Google Chrome" to quit')
+    subprocess.run(["killall", "Google Chrome"])
 else:
     print("SKIP  Chrome not installed")
 
