@@ -1,0 +1,40 @@
+name: mac-probe
+on:
+  push:
+    branches: [mac-check]
+jobs:
+  probe:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Homebrew python, README install as written
+        run: |
+          brew list --versions | grep -i '^python' || true
+          for py in /opt/homebrew/bin/python3 /usr/bin/python3; do
+            echo "== $py"; $py --version || true
+            $py -m pip install -r requirements.txt 2>&1 | tail -4 || true
+          done
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: venv install + fixture dictionary
+        run: |
+          python3 -m venv .venv && .venv/bin/python -m pip install -q -r requirements.txt
+          mkdir -p data && .venv/bin/python -c "import sys; sys.path.insert(0,'tests'); import fixture_db; fixture_db.build('data/dict.db')"
+          .venv/bin/python tools/make_shortcuts.py
+      - name: Probe
+        run: .venv/bin/python tests/mac_probe.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: shots, path: probe-out}
+  data:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: python -m pip install -q -r requirements.txt
+      - run: time python tools/download_data.py
+      - run: time python tools/build_dict.py
+      - run: python tests/check_dict.py | tail -40
