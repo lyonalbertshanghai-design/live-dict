@@ -23,14 +23,14 @@ Images are rendered by <code>tools/make_demo.py</code>; the AI text is real mode
 ## Features
 
 - **Double-click lookup, everywhere** — browsers, PDF readers, Word, email, the Claude desktop app, terminals.
-  Text is read through Windows UI Automation, so the clipboard is not touched and no keys are sent.
+  Text is read through Windows UI Automation / the macOS Accessibility API, so the clipboard is not touched and no keys are sent.
 - **Full offline dictionary** (~94,000 common words, 778,000 entries in total) built from ECDICT, Wiktionary,
   Open English WordNet and Tatoeba: UK/US phonetics, senses grouped by part of speech with Chinese and English side by side,
   examples, inflections, phrases, synonyms/antonyms you can click, exam tags and word frequency.
   Lemmatization (*paradigms* → *paradigm*, *ran* → *run*), spelling suggestions, search box with completion.
   Lookups take a few milliseconds.
 - **Pronunciation** — real human recordings from Wiktionary (UK/US, ~39,000 words; downloaded once, then cached),
-  falling back to the Windows English voice.
+  falling back to the system's English voice.
 - **Sentence translation (optional, uses AI)** — drag-select or triple-click English and a small **译** button appears;
   or press **Ctrl+Alt+T** in any app; or right-click → *用实时词典翻译* in Edge/Chrome with the bundled extension.
   Shows the original text, the translation, and the rare words in it.
@@ -125,29 +125,32 @@ Running from source with `pythonw run.pyw` is not affected (pythonw.exe is signe
 ```bash
 git clone https://github.com/lyonalbertshanghai-design/live-dict.git
 cd live-dict
-python3 -m pip install -r requirements.txt     # includes PyObjC for the macOS APIs
-python3 tools/download_data.py                 # one time: ~615 MB of dictionary sources
-python3 tools/build_dict.py                    # one time: builds data/dict.db (~275 MB)
-python3 tools/make_shortcuts.py                # creates ~/Applications/LiveDict.app
-open ~/Applications/LiveDict.app               # or Spotlight / Launchpad: LiveDict
+sh tools/install_mac.sh
 ```
 
+The script makes a private Python environment (`.venv`), downloads and builds the dictionary (one time, ~615 MB),
+creates `~/Applications/LiveDict.app` and opens it. It can be run again at any time; finished steps are skipped.
+The Python that comes with macOS (3.9) is too old: if you have no newer one, the script tells you where to get it.
+
 LiveDict runs in the **menu bar** (no Dock icon). The first time, macOS asks for the **Accessibility** permission:
-allow *LiveDict* in **System Settings → Privacy & Security → Accessibility**, then open LiveDict again. Without it the
-offline dictionary and the search window (menu bar → *查词…*) still work, but double-click lookup, the **译** button and
-the shortcuts can't see other apps. If you start it from Terminal instead (`python3 run.pyw --show`), the permission
-belongs to Terminal.
+click *Open System Settings* and switch on **LiveDict** (**Privacy & Security → Accessibility**). Without it the offline
+dictionary and the search window still work, but double-click lookup, the **译** button and the shortcuts can't see
+other apps. If you start it from Terminal instead (`.venv/bin/python run.pyw --show`), the permission belongs to Terminal.
+
+**Opening it:** Spotlight or Launchpad → *LiveDict*. If it is already running, this brings up the dictionary window.
+Start at login: menu bar icon → *开机自启* (writes `~/Library/LaunchAgents/com.github.livedict.plist`).
 
 On macOS the shortcuts are **⌃⌥D** (dictionary window) and **⌃⌥T** (translate the selection); simulated copying uses
 **⌘C**. Pronunciation uses the built-in voices (British and American English) and `afplay` for the recordings.
-Start at login: menu bar icon → *开机自启* (writes `~/Library/LaunchAgents/com.github.livedict.plist`).
 
-macOS support is new. Tested automatically on GitHub's macOS machines (see the CI badge): startup, lookup, the
-translation page, the watchdog, the autostart entry, and reading selections in another app (TextEdit: the selected
-word, its paragraph, the window title, the ⌘C fallback and a full double-click lookup). Not yet verified on a real Mac:
-reading web pages in Chrome / Edge through the Accessibility API (if that fails, LiveDict falls back to ⌘C, which is
-tested), the menu bar icon, and the shortcuts on a physical keyboard. If something doesn't work, please open an issue
-and attach `~/Library/Application Support/LiveDict/livedict.log`.
+If you move the folder, run `.venv/bin/python tools/make_shortcuts.py` to make the app again. macOS then sees a new app:
+remove the old LiveDict from the Accessibility list and allow it again. To uninstall: quit LiveDict, then delete
+`~/Applications/LiveDict.app`, the folder, and `~/Library/Application Support/LiveDict`.
+
+Every push is tested on GitHub's macOS machines (Apple silicon) with real mouse clicks and key presses: the install
+script, opening the app and opening it again, the permission request, ⌃⌥D, and double-clicking words in TextEdit and in a
+Chrome page. Not tested yet: Intel Macs, Safari, Edge, Preview and other PDF readers, and AI requests from a Mac. If
+something doesn't work, please open an issue and attach `~/Library/Application Support/LiveDict/livedict.log`.
 
 ## Usage
 
@@ -170,6 +173,7 @@ never in terminals or code editors, and your clipboard is restored right after.
 ```powershell
 python tests/test_textfilter.py              # unit tests for text filtering
 python tests/smoke_platform.py               # whole app on a tiny fixture dictionary (Windows + macOS, run by CI)
+python tests/mac_app_check.py                # macOS: the installed app with real clicks and key presses (run by CI)
 python tests/check_dict.py                   # sample entries and lookup times
 python tests/smoke_ui.py <out_dir> dark      # UI screenshots (temporarily uses the clipboard)
 python tests/smoke_ai.py <out_dir> dark ok   # AI sections with a mocked AI (no network)
@@ -184,7 +188,6 @@ python tests/live_api_check.py               # real API call - costs a fraction 
   selection (Windows: mouse hook + UI Automation; macOS: NSEvent + Accessibility API)
 - `livedict/hotkey_win.py`, `livedict/hotkey_mac.py`, `livedict/mac_util.py` — global shortcuts, macOS helpers
 - `livedict/app.py` — entry point, tray menu, wiring, error log
-- `livedict/selection.py` — double-click / drag-select detection, UI Automation reading, copy fallback
 - `livedict/selbutton.py` — the floating **译** button
 - `livedict/popup.py`, `livedict/entryview.py`, `livedict/aiview.py`, `livedict/theme.py` — the pop-up window
 - `livedict/dictdb.py` — lookup, lemmatization, completion, spelling suggestions
@@ -194,7 +197,8 @@ python tests/live_api_check.py               # real API call - costs a fraction 
 - `livedict/tts.py` — recordings and system voice
 - `livedict/bridge.py`, `browser-extension/` — right-click translation from the browser (localhost only)
 - `tools/download_data.py`, `tools/build_dict.py`, `tools/package.py` — data download, dictionary build, packaging
-- `tools/make_shortcuts.py` — creates the desktop / Start menu shortcuts
+- `tools/make_shortcuts.py` — creates the desktop / Start menu shortcuts (Windows) or LiveDict.app (macOS)
+- `tools/install_mac.sh` — one-command install on macOS
 - `tools/make_demo.py` — renders the README images offscreen (`docs/`)
 
 ## Data sources and licenses
@@ -213,7 +217,7 @@ see `THIRD_PARTY_NOTICES.txt`:
 
 ## 中文说明
 
-Windows 上的离线英语词典（中文用户看中英对照），翻译功能可选，由 AI 提供，可以翻译成 20 种语言。在几乎任何程序里双击英文单词，屏幕右下角就会弹出词条；划选一句话后点“译”就能翻译。
+Windows 和 Mac（测试版）上的离线英语词典（中文用户看中英对照），翻译功能可选，由 AI 提供，可以翻译成 20 种语言。在几乎任何程序里双击英文单词，屏幕右下角就会弹出词条；划选一句话后点“译”就能翻译。
 
 - **多语言**：托盘菜单“翻译成”可选 20 种语言（中文、英语、日语、韩语、西班牙语、法语、德语、俄语、阿拉伯语等）；任何语言的文字都能用 AI 翻译或解释。界面有中文和英文两种，默认跟随系统语言。
 - **离线词典**：收录约 9.4 万常用词（总计 77.8 万条），每条有英美音标和真人发音、中英对照的义项、例句、词形变化、短语、同义词和反义词、考试标签和词频；支持词形还原、拼写建议和搜索补全。
@@ -222,6 +226,6 @@ Windows 上的离线英语词典（中文用户看中英对照），翻译功能
 - **AI 是可选的**：整句翻译、语境义项匹配、生词解释这三项需要联网，用的是**你自己的** Anthropic API 密钥（环境变量 `ANTHROPIC_API_KEY`，本项目不附带任何密钥）。费用很低，翻译一段话约 0.0003–0.0005 美元，1 美元能翻译几千次；同样的内容会缓存在本地，不会重复收费。在托盘菜单里关闭 AI 就完全离线、免费。
 - **怎么打开**：点桌面或开始菜单里的“LiveDict”（按 Win 键输入 LiveDict）。已经在运行时，点它只会弹出查词窗口。快捷方式用 `python tools/make_shortcuts.py` 创建。
 - **一直可用**：`run.pyw` 会启动一个看门狗，词典意外退出时自动重启；托盘里选“退出”才真正退出。错误记录在 `%APPDATA%\LiveDict\livedict.log`。
-- **Mac 版（测试版）**：见上面的 *Install on macOS*。在菜单栏运行，第一次需要在“系统设置 → 隐私与安全性 → 辅助功能”里允许 LiveDict；快捷键是 ⌃⌥D / ⌃⌥T。在 GitHub 的 Mac 测试机上已自动测试启动、查词、翻译页、看门狗、开机自启，以及在 TextEdit 里读取选中的词、段落和标题、⌘C 退回方案；Chrome 网页里的读取和实体键盘快捷键还没在真机上验证，有问题欢迎提 issue。
-- **安装**：见上面的 *Install*。依次运行 `download_data.py`（下载约 615 MB 原始数据）、`build_dict.py`（生成约 275 MB 的词库），最后运行 `pythonw run.pyw`。
+- **Mac 版（测试版）**：下载本仓库后运行 `sh tools/install_mac.sh`，会自动装好依赖、生成词库并创建 `LiveDict.app`。它在菜单栏运行；第一次打开时按系统提示，在“系统设置 → 隐私与安全性 → 辅助功能”里打开 LiveDict。之后从聚焦搜索或启动台打开，快捷键是 ⌃⌥D / ⌃⌥T。每次更新都会在 GitHub 的 Mac 上用真实的点击和按键测试（安装、打开、TextEdit 和 Chrome 里双击查词）；Intel 芯片的 Mac、Safari、Edge、PDF 阅读器和 AI 请求还没在 Mac 上测过，有问题欢迎提 issue。
+- **安装（Windows）**：见上面的 *Install on Windows*。依次运行 `download_data.py`（下载约 615 MB 原始数据）、`build_dict.py`（生成约 275 MB 的词库），最后运行 `pythonw run.pyw`。
 - **注意**：Windows 11 开启“智能应用控制”后，会拦截未签名的 `LiveDict.exe`，所以推荐从源码运行。
