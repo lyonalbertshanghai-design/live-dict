@@ -63,6 +63,12 @@ def _focused_pid() -> int | None:
         return None
 
 
+def bundle_of(pid: int) -> str:
+    """Bundle id (lowercase) of a running app, "" if unknown."""
+    app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid) if HAVE_OBJC else None
+    return str(app.bundleIdentifier() or "").lower() if app is not None else ""
+
+
 def frontmost_app() -> FrontApp | None:
     if not HAVE_OBJC:
         return None

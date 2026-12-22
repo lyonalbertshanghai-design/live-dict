@@ -155,6 +155,27 @@ ld.show_window()
 settle()
 check("show_window()", ld.popup.isVisible())
 
+if sys.platform == "darwin":
+    # the key from ~/.zshrc arrives after startup: AI must then turn on by itself (unless the user chose)
+    from livedict import llm
+    os.environ.pop("LIVEDICT_AI_MOCK")
+    ld.settings.remove("ai_on")
+    ld.ai_on, ld._ai_auto_tries = False, 20
+    llm._read_login_shell_key = lambda: time.sleep(1) or "test-key"
+    llm._shell_key.update(value=None, at=0.0, busy=False)
+    ld._ai_autodetect()
+    settle(0.2)
+    early = ld.ai_on
+    settle(2.5)
+    check("AI turns on once the key has been read", not early and ld.ai_on and ld.act_ai.isChecked())
+    os.environ["LIVEDICT_AI_MOCK"] = "1"
+    # permission given while running: the shortcuts are registered again without a restart
+    ld.hotkey.unregister()
+    ld._trust_timer = QTimer()
+    ld._check_mac_permission()
+    check("shortcuts work after the permission is given", ld.hotkey.ok == ld.selection.uia_ok and
+          (len(ld.hotkey._monitors) == 2 or not ld.selection.uia_ok))
+
 # 10. the real entry point: run.pyw --child in self-test mode (looks a word up, writes the result, quits).
 # TEMP/TMPDIR point to our temp folder so its single-instance lock never meets a LiveDict that is really running.
 selftest = os.path.join(TMP, "selftest.txt")

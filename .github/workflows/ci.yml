@@ -28,8 +28,24 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
           PYTHONIOENCODING: utf-8
-      - name: macOS - read selections in TextEdit and Chrome (Accessibility API)
+      - name: macOS - read selections in TextEdit (Accessibility API)
         if: runner.os == 'macOS'
         run: python tests/mac_ax_check.py
         env:
           PYTHONIOENCODING: utf-8
+      - name: macOS - install as in the README (Homebrew's Python, tiny fixture dictionary)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p data && python -c "import sys; sys.path.insert(0, 'tests'); import fixture_db; fixture_db.build('data/dict.db')"
+          PATH="/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" LIVEDICT_NO_OPEN=1 sh tools/install_mac.sh
+      - name: macOS - use the installed app (real clicks and key presses, TextEdit and Chrome)
+        if: runner.os == 'macOS'
+        run: .venv/bin/python tests/mac_app_check.py screenshots
+        env:
+          PYTHONIOENCODING: utf-8
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'macOS'
+        with:
+          name: mac-screenshots
+          path: screenshots
+          if-no-files-found: ignore

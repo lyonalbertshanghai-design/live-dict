@@ -81,6 +81,8 @@ class LiveDict:
         # 复制触发查词：默认关闭（编辑器/终端里频繁复制会反复弹词条）；主要靠双击取词和 Ctrl+Alt+D
         self.listening = self.settings.value("clip_lookup", False, type=bool)
         self.ai_on = self.settings.value("ai_on", has_key(), type=bool)
+        # Mac：密钥要在后台从登录 shell 读（约 1 秒），启动这一刻还不知道有没有；读到后再默认打开 AI
+        self._ai_auto_tries = 20 if sys.platform == "darwin" and not self.settings.contains("ai_on") else 0
         self.ctx_expanded = self.settings.value("context_expanded", False, type=bool)
         # 翻译目标语言（AI 翻译、解释用的语言）；默认跟随系统语言
         self.target = self.settings.value("target_lang", "") or system_target()
@@ -152,11 +154,19 @@ class LiveDict:
             # Mac 上双击取词、划选和快捷键都要“辅助功能”权限；没有权限时提示去哪里打开
             if not self.selection.uia_ok:
                 self.tray.showMessage(tr("实时词典"), tr(MAC_PERMISSION))
+            print(f"macOS: Accessibility permission = {self.selection.uia_ok}", file=sys.stderr)      # 进日志，方便排查
+            if not self.hotkey.ok:                      # 授权后不用重启：检测到权限就重新注册快捷键
+                self._trust_timer = QTimer(app, interval=2000)
+                self._trust_timer.timeout.connect(self._check_mac_permission)
+                self._trust_timer.start()
         else:
             if not self.hotkey_tr.ok:
                 self.tray.showMessage(tr("实时词典"), tr("快捷键 Ctrl+Alt+T 已被其他程序占用，选中翻译可改用浏览器右键菜单。"))
             if not self.hotkey.ok:
                 self.tray.showMessage(tr("实时词典"), tr("快捷键 Ctrl+Alt+D 已被其他程序占用，可用托盘菜单打开查词窗口。"))
+
+        if self._ai_auto_tries and not self.ai_on:
+            QTimer.singleShot(500, self._ai_autodetect)
 
         # 浏览器扩展：右键菜单“用实时词典翻译”
         self.bridge = Bridge(ensure_token(self.settings, Path(ROOT) / EXT_DIR_NAME), app)
@@ -334,6 +344,32 @@ class LiveDict:
         if not on:
             self.ai.cancel_all()
         self._update_tray_tip()
+
+    def _ai_autodetect(self):
+        """Mac：用户没有手动开关过 AI 时，读到密钥就打开（不写入设置，和 Windows 上的默认行为一致）。"""
+        if self.settings.contains("ai_on") or self.ai_on:
+            return
+        if has_key():
+            self.ai_on = True
+            self.act_ai.blockSignals(True)
+            self.act_ai.setChecked(True)
+            self.act_ai.blockSignals(False)
+            self._update_tray_tip()
+            return
+        self._ai_auto_tries -= 1
+        if self._ai_auto_tries > 0:
+            QTimer.singleShot(500, self._ai_autodetect)
+
+    def _check_mac_permission(self):
+        """Mac：授权之前注册的键盘监听收不到按键，拿到“辅助功能”权限后要重新注册。"""
+        from .mac_util import is_trusted
+        if not is_trusted():
+            return
+        self._trust_timer.stop()
+        self.selection.uia_ok = True
+        self.hotkey.register()
+        self.hotkey_tr.register()
+        print("macOS: Accessibility permission granted, shortcuts registered", file=sys.stderr)
 
     def _show_history(self):
         if self.history_win is None:

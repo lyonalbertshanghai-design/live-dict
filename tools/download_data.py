@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import ssl
 import sys
 import time
 import urllib.request
@@ -34,10 +35,22 @@ SOURCES = [
 USER_AGENT = "LiveDict-data-downloader/1.0 (+https://github.com/)"
 
 
+def ssl_context() -> ssl.SSLContext:
+    """python.org's Python for macOS has no CA certificates until "Install Certificates.command" is run, so use
+    certifi's (installed with requirements.txt) there; elsewhere the system's certificates."""
+    if sys.platform == "darwin":
+        try:
+            import certifi
+            return ssl.create_default_context(cafile=certifi.where())
+        except ImportError:
+            pass
+    return ssl.create_default_context()
+
+
 def download(url: str, dest: str):
     tmp = dest + ".part"
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=60) as r, open(tmp, "wb") as f:
+    with urllib.request.urlopen(req, timeout=60, context=ssl_context()) as r, open(tmp, "wb") as f:
         total = int(r.headers.get("Content-Length") or 0)
         done, t0, last = 0, time.time(), 0.0
         while True:

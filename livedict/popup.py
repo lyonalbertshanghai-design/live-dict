@@ -31,6 +31,7 @@ class Popup(QWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         if sys.platform == "darwin":       # macOS 默认在本程序失去焦点时隐藏工具窗口；词典窗口要一直留着
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+            self.setWindowFlag(Qt.NoDropShadowWindowHint)      # 阴影自己画；系统再加一层会多出一圈灰线
         self.setFixedWidth(WIDTH + SHADOW * 2)
         self.t = theme
 

@@ -1,10 +1,10 @@
-"""macOS only: read selections in other apps for real (TextEdit, and Chrome if installed).
+"""macOS only: read selections in another app (TextEdit) for real.
 
     python3 tests/mac_ax_check.py
 
-Needs the Accessibility permission for the process that runs it (GitHub's macOS runners have it). Opens TextEdit
-(and Chrome), selects text through the Accessibility API / the keyboard, and checks that LiveDict reads it,
-including the paragraph context, the simulated Cmd+C fallback and a full double-click job.
+Needs the Accessibility permission for the process that runs it (GitHub's macOS runners have it). Opens TextEdit,
+selects text through the Accessibility API and checks that LiveDict reads it, including the paragraph context, the
+simulated Cmd+C fallback and a full double-click job. mac_app_check.py tests the whole app, and Chrome.
 """
 from __future__ import annotations
 
@@ -118,13 +118,22 @@ try:
     area = focused_element(pid)
     log(f"text area found: {area is not None}")
 
-    err = select_range(area, 0, len(TEXT))
-    time.sleep(0.5)
-    sel, _ = S.read_selection(pid)
-    check("read a whole-text selection in TextEdit", sel.strip() == TEXT, f"err={err} sel={sel[:40]!r}")
-
     front = bring_front(te, "com.apple.TextEdit")
     log(f"TextEdit in front: {front}")
+    for _ in range(10):                        # the text view exists before TextEdit has put the file's text in it
+        if str(S._ax(area, "AXValue") or "").strip() == TEXT:
+            break
+        time.sleep(0.5)
+        area = focused_element(pid)
+    log(f"text loaded: {str(S._ax(area, 'AXValue') or '')[:20]!r}")
+    err = select_range(area, 0, len(TEXT))
+    sel = ""
+    for _ in range(6):
+        time.sleep(0.5)
+        sel, _ = S.read_selection(pid)
+        if sel.strip() == TEXT:
+            break
+    check("read a whole-text selection in TextEdit", sel.strip() == TEXT, f"err={err} sel={sel[:40]!r}")
     start = TEXT.index("ephemeral")
     err = select_range(area, start, len("ephemeral"))
     sel = para = ""
@@ -159,55 +168,6 @@ except StepTimeout:
 finally:
     signal.alarm(0)
     subprocess.run(["killall", "TextEdit"], capture_output=True)
-
-# ---------- Chrome (web content needs AXManualAccessibility) ----------
-# Informational only: CI cannot bring Chrome to the front (macOS refuses activation requests from background
-# processes), so the page selects its own text on load and we read at the window's position, as a double-click
-# would. A failure here is reported but does not fail the run.
-chrome = "/Applications/Google Chrome.app"
-if os.path.isdir(chrome):
-    signal.alarm(150)
-    try:
-        page = os.path.join(TMPDIR, "livedict_ax.html")
-        with open(page, "w") as f:
-            f.write(f"<title>LiveDict AX test</title><p id=p style='font:20px serif;margin:20px'>{TEXT}</p>"
-                    "<script>onload=()=>{const r=document.createRange();r.selectNodeContents(p);"
-                    "getSelection().removeAllRanges();getSelection().addRange(r);}</script>")
-        profile = os.path.join(TMPDIR, "chrome-profile")
-        subprocess.Popen([os.path.join(chrome, "Contents", "MacOS", "Google Chrome"), f"--user-data-dir={profile}",
-                          "--no-first-run", "--no-default-browser-check", "--disable-sync", page],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        cr = running("com.google.Chrome", 60)
-        cpid = int(cr.processIdentifier())
-        log(f"chrome running: {cr is not None}")
-        import Quartz
-        point = None
-        for _ in range(20):                    # wait for the browser window and take a point inside the page text
-            wins = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
-            mine = [w for w in wins if int(w.get("kCGWindowOwnerPID", -1)) == cpid and int(w.get("kCGWindowLayer", 1)) == 0
-                    and w["kCGWindowBounds"]["Height"] > 200]
-            if mine:
-                bnd = mine[0]["kCGWindowBounds"]
-                point = (bnd["X"] + 60, bnd["Y"] + bnd["Height"] - (bnd["Height"] - 130))
-                break
-            time.sleep(1)
-        log(f"window point: {point}")
-        time.sleep(3)
-        sel = ""
-        for i in range(10):                    # Chromium builds its accessibility tree after the first request
-            sel, _ = S.read_selection(cpid, point)
-            log(f"read attempt {i + 1}: {sel[:30]!r}")
-            if sel.strip():
-                break
-            time.sleep(1.5)
-        print(f"INFO  Chrome web page selection: {'read OK' if TEXT in sel else 'not read'} ({sel[:60]!r})")
-    except StepTimeout:
-        print("INFO  Chrome web page selection: timed out")
-    finally:
-        signal.alarm(0)
-        subprocess.run(["killall", "Google Chrome"], capture_output=True)
-else:
-    print("SKIP  Chrome not installed")
 
 print(f"\n{sum(results)}/{len(results)} passed")
 sys.exit(0 if all(results) else 1)

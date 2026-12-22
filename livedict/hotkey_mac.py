@@ -46,6 +46,14 @@ class GlobalHotkey(QObject):
             return event
 
         self._handlers = [on_global, on_local]   # 保持引用
+        self.register()
+
+    def register(self):
+        """注册监听；拿到“辅助功能”权限后要再调用一次（授权之前注册的全局监听收不到按键）。"""
+        if not HAVE_OBJC:
+            return
+        self.unregister()
+        on_global, on_local = self._handlers
         self._monitors = [NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(MASK_KEY_DOWN, on_global),
                           NSEvent.addLocalMonitorForEventsMatchingMask_handler_(MASK_KEY_DOWN, on_local)]
         # 没有“辅助功能”权限时，全局键盘监听收不到事件

@@ -50,6 +50,10 @@ COPY_FALLBACK_APPS = {
     "com.google.chrome", "com.microsoft.edgemac", "com.apple.safari", "com.brave.browser", "org.mozilla.firefox",
     "company.thebrowser.browser", "com.vivaldi.vivaldi", "com.operasoftware.opera",
 }
+# Chromium 浏览器：网页内容默认不交给辅助功能，要设 AXEnhancedUserInterface 才打开（Electron 程序用的是
+# AXManualAccessibility，浏览器不认）。只对这些程序设，别的程序设了可能影响窗口动画
+CHROMIUM_BROWSERS = {"com.google.chrome", "com.microsoft.edgemac", "com.brave.browser", "company.thebrowser.browser",
+                     "com.vivaldi.vivaldi", "com.operasoftware.opera", "org.chromium.chromium"}
 HOTKEY_COPY_APPS = COPY_FALLBACK_APPS | {
     "com.apple.mail", "com.microsoft.outlook", "com.microsoft.word", "com.microsoft.powerpoint",
     "com.microsoft.onenote.mac", "com.apple.textedit", "com.apple.notes", "com.apple.iwork.pages",
@@ -88,22 +92,66 @@ def _top_left_y(y_bottom: float) -> float:
     return (screens[0].frame().size.height if screens else 0) - y_bottom
 
 
-def read_selection(pid: int, point=None, limit: int = 4000, with_context: bool = False):
-    """从焦点元素、再从鼠标下的元素往上找 AXSelectedText；返回 (文字, 所在段落)。"""
-    app_el = AXUIElementCreateApplication(pid)
-    AXUIElementSetMessagingTimeout(app_el, 0.8)            # 对方程序卡住时别把我们也卡住
-    # Chromium / Electron（Chrome、Edge、VS Code、Claude 桌面版）默认不向辅助功能暴露网页内容，这个属性让它们打开
-    AXUIElementSetAttributeValue(app_el, "AXManualAccessibility", True)
+_ax_enabled: set[int] = set()        # 已经打开过网页辅助功能的程序（pid）
+
+
+def _enable_web_ax(app_el, pid: int) -> bool:
+    """让 Chromium / Electron 程序（Chrome、Edge、VS Code、Claude 桌面版）向辅助功能提供网页内容。
+    返回 True 表示刚刚第一次打开：内容要过一会儿才建好，值得等一下再读。"""
+    on = AXUIElementSetAttributeValue(app_el, "AXManualAccessibility", True) == 0
+    if not on and mac_util.bundle_of(pid) in CHROMIUM_BROWSERS:
+        AXUIElementSetAttributeValue(app_el, "AXEnhancedUserInterface", True)   # 返回错误码也会生效
+        on = True
+    if not on or pid in _ax_enabled:
+        return False
+    _ax_enabled.add(pid)
+    return True
+
+
+def _texts(el, out: list, budget: list) -> None:
+    """按顺序收集元素里的文字（budget 限制访问的元素数，避免在大网页上走太久）。"""
+    if el is None or budget[0] <= 0:
+        return
+    budget[0] -= 1
+    value = _ax(el, "AXValue") if _ax(el, "AXRole") == "AXStaticText" else None
+    if isinstance(value, str):
+        out.append(value)
+        return
+    for child in _ax(el, "AXChildren") or []:
+        _texts(child, out, budget)
+
+
+def _paragraph_at(el, text: str) -> str:
+    """网页：选区所在的元素没有整段文字，从鼠标下的文字往上找，拼出包含这个词的段落。"""
+    best = ""
+    for _ in range(4):
+        if el is None:
+            break
+        parts: list = []
+        _texts(el, parts, [120])
+        joined = " ".join("".join(parts).split())
+        if text in joined:
+            best = joined
+            if len(best) >= 80:
+                break
+        el = _ax(el, "AXParent")
+    i = best.find(text)
+    return best[max(0, i - 600): i + len(text) + 600] if best else ""
+
+
+def _read_once(app_el, point, limit: int, with_context: bool):
     starts = []
     focused = _ax(app_el, "AXFocusedUIElement")
     if focused is not None:
         starts.append(focused)
+    under = None
     if point is not None:
         err, el = AXUIElementCopyElementAtPosition(app_el, float(point[0]), float(point[1]), None)
         if err == 0 and el is not None:
+            under = el
             starts.append(el)
     for el in starts:
-        for _ in range(10):
+        for _ in range(20):
             if el is None:
                 break
             text = _ax(el, "AXSelectedText")
@@ -115,9 +163,23 @@ def read_selection(pid: int, point=None, limit: int = 4000, with_context: bool =
                     if isinstance(value, str) and text in value:
                         i = value.find(text)
                         para = value[max(0, i - 600): i + len(text) + 600]
+                    elif under is not None:
+                        para = _paragraph_at(under, text.strip())
                 return text, para
             el = _ax(el, "AXParent")
     return "", ""
+
+
+def read_selection(pid: int, point=None, limit: int = 4000, with_context: bool = False):
+    """从焦点元素、再从鼠标下的元素往上找 AXSelectedText；返回 (文字, 所在段落)。"""
+    app_el = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app_el, 0.8)            # 对方程序卡住时别把我们也卡住
+    deadline = time.time() + (1.2 if _enable_web_ax(app_el, pid) else 0)
+    while True:
+        text, para = _read_once(app_el, point, limit, with_context)
+        if text or time.time() >= deadline:
+            return text, para
+        time.sleep(0.15)
 
 
 class SelectionWatcher(QObject):

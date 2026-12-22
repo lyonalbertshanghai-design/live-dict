@@ -32,6 +32,7 @@ class SelButton(QWidget):
         self.setAttribute(Qt.WA_ShowWithoutActivating)
         if sys.platform == "darwin":       # macOS 默认在本程序失去焦点时隐藏工具窗口，这里要一直显示
             self.setAttribute(Qt.WA_MacAlwaysShowToolWindow)
+            self.setWindowFlag(Qt.NoDropShadowWindowHint)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(6, 6, 6, 6)
         # 中文界面显示“译”，英文界面显示翻译图标（Segoe Fluent Icons 的 Translate）
